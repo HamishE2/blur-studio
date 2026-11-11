@@ -1,0 +1,52 @@
+import type { Rect } from '@/lib/alignment-guides';
+
+export type Pixels = { data: Uint8ClampedArray; width: number; height: number };
+
+export function readPixels(element: HTMLImageElement, width: number, height: number): Pixels | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(element, 0, 0);
+  return { data: ctx.getImageData(0, 0, width, height).data, width, height };
+}
+
+const toHex = (r: number, g: number, b: number) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+export function pixelColor(p: Pixels, x: number, y: number): string {
+  const i = (clamp(Math.floor(y), 0, p.height - 1) * p.width + clamp(Math.floor(x), 0, p.width - 1)) * 4;
+  return toHex(p.data[i], p.data[i + 1], p.data[i + 2]);
+}
+
+/**
+ * Colour of the ring of pixels just outside a rectangle. Flat backgrounds (UI screenshots)
+ * return their exact colour; mixed surroundings fall back to the per-channel median.
+ */
+export function edgeColor(p: Pixels, rect: Rect): string {
+  const x0 = Math.round(rect.x) - 1, y0 = Math.round(rect.y) - 1;
+  const x1 = Math.round(rect.x + rect.w), y1 = Math.round(rect.y + rect.h);
+  const step = Math.max(1, Math.floor((2 * (x1 - x0 + y1 - y0)) / 4000));
+  const counts = new Map<number, number>();
+  const rs: number[] = [], gs: number[] = [], bs: number[] = [];
+  const add = (x: number, y: number) => {
+    const i = (clamp(y, 0, p.height - 1) * p.width + clamp(x, 0, p.width - 1)) * 4;
+    const r = p.data[i], g = p.data[i + 1], b = p.data[i + 2], key = (r << 16) | (g << 8) | b;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    rs.push(r); gs.push(g); bs.push(b);
+  };
+  for (let x = x0; x <= x1; x += step) { add(x, y0); add(x, y1); }
+  for (let y = y0 + 1; y < y1; y += step) { add(x0, y); add(x1, y); }
+  let best = 0, bestCount = 0;
+  for (const [key, n] of counts) if (n > bestCount) { best = key; bestCount = n; }
+  if (bestCount / rs.length >= 0.25) return toHex((best >> 16) & 255, (best >> 8) & 255, best & 255);
+  const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1];
+  return toHex(median(rs), median(gs), median(bs));
+}
+
+export function normalizeHex(value: string): string | null {
+  const v = value.trim().replace(/^#/, '').toLowerCase();
+  if (/^[0-9a-f]{6}$/.test(v)) return `#${v}`;
+  if (/^[0-9a-f]{3}$/.test(v)) return `#${[...v].map(c => c + c).join('')}`;
+  return null;
+}

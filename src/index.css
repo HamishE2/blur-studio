@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-500.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+
+/* Neutral graphite UI; a single orange accent marks the active tool and selection. */
+:root {
+  --background: oklch(0.955 0.002 80);
+  --panel: oklch(0.985 0.001 80);
+  --canvas: oklch(0.915 0.002 80);
+  --foreground: oklch(0.24 0.004 80);
+  --muted-foreground: oklch(0.5 0.006 80);
+  --accent: oklch(0.925 0.003 80);
+  --border: oklch(0.875 0.003 80);
+  --input: oklch(0.83 0.004 80);
+  --primary: oklch(0.64 0.17 48);
+  --primary-foreground: oklch(0.99 0 0);
+  --destructive: oklch(0.55 0.19 27);
+  --ring: oklch(0.64 0.17 48);
+  --tooltip: oklch(0.24 0.004 80);
+  --tooltip-foreground: oklch(0.97 0 0);
+  --checker: oklch(0.9 0 0);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.2 0.003 80);
+    --panel: oklch(0.235 0.003 80);
+    --canvas: oklch(0.17 0.003 80);
+    --foreground: oklch(0.92 0.003 80);
+    --muted-foreground: oklch(0.66 0.005 80);
+    --accent: oklch(0.3 0.004 80);
+    --border: oklch(0.3 0.004 80);
+    --input: oklch(0.36 0.004 80);
+    --primary: oklch(0.68 0.16 50);
+    --primary-foreground: oklch(0.18 0.01 50);
+    --destructive: oklch(0.68 0.17 25);
+    --ring: oklch(0.68 0.16 50);
+    --tooltip: oklch(0.92 0.003 80);
+    --tooltip-foreground: oklch(0.2 0 0);
+    --checker: oklch(0.82 0 0);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --color-background: var(--background);
+  --color-panel: var(--panel);
+  --color-canvas: var(--canvas);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * { @apply border-border; }
+  html { @apply font-sans antialiased; font-size: 16px; }
+  body { @apply m-0 bg-background text-[13px] text-foreground; }
+  ::selection { background: color-mix(in oklab, var(--primary) 35%, transparent); }
+}
+
+.field {
+  border: 1px solid var(--input);
+  border-radius: 3px;
+  background: var(--panel);
+}
+.field:focus-within { border-color: var(--primary); }
+
+/* Transparent pixels */
+.checker {
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath fill='%23e2e2e2' d='M0 0h8v8H0zM8 8h8v8H8z'/%3E%3C/svg%3E");
+}
+
+/* Zone overlays. --z is 1 / zoom so outlines stay a constant screen width. */
+.zone { box-shadow: 0 0 0 calc(1px * var(--z)) color-mix(in oklab, var(--primary) 75%, transparent); }
+.zone[data-selected='true'] { box-shadow: 0 0 0 calc(2px * var(--z)) var(--primary); }
+.zone[data-preview='true'] { box-shadow: none; outline: calc(1px * var(--z)) dashed var(--primary); }
+.zone-source { outline: calc(1px * var(--z)) dashed var(--primary); outline-offset: calc(-1px * var(--z)); }
+.zone-handle { position: absolute; width: calc(16px * var(--z)); height: calc(16px * var(--z)); transform: translate(-50%, -50%); }
+.zone-handle::after {
+  content: ''; position: absolute; inset: calc(4px * var(--z));
+  background: #fff; border: calc(1px * var(--z)) solid var(--primary);
+}
+.zone-size {
+  position: absolute; left: 50%; top: 100%;
+  transform-origin: 0 0; transform: scale(var(--z)) translate(-50%, 6px);
+  padding: 1px 5px; border-radius: 2px; white-space: nowrap;
+  background: var(--primary); color: var(--primary-foreground);
+  font: 500 11px/16px var(--font-mono);
+}
+.crop-box { box-shadow: 0 0 0 100000px rgb(0 0 0 / 0.55); outline: calc(1px * var(--z)) solid #fff; }
+.crop-thirds-v, .crop-thirds-h { position: absolute; border: 0 solid rgb(255 255 255 / 0.45); }
+.crop-thirds-v { top: 0; bottom: 0; left: 33.333%; right: 33.333%; border-left-width: calc(1px * var(--z)); border-right-width: calc(1px * var(--z)); }
+.crop-thirds-h { left: 0; right: 0; top: 33.333%; bottom: 33.333%; border-top-width: calc(1px * var(--z)); border-bottom-width: calc(1px * var(--z)); }
+.guide-line { stroke: var(--primary); stroke-width: 1; }
+
+/* Tooltips */
+[data-tip] { position: relative; }
+[data-tip]::after {
+  content: attr(data-tip); position: absolute; z-index: 60; pointer-events: none;
+  top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  padding: 3px 7px; border-radius: 3px; white-space: nowrap;
+  background: var(--tooltip); color: var(--tooltip-foreground);
+  font: 500 11px/16px var(--font-sans); opacity: 0;
+}
+[data-tip-side='top']::after { top: auto; bottom: calc(100% + 6px); }
+[data-tip-side='bottom-end']::after { left: auto; right: 0; transform: none; }
+[data-tip-side='left']::after { top: 50%; left: auto; right: calc(100% + 6px); transform: translateY(-50%); }
+@media (min-width: 1024px) {
+  [data-tip-side='right']::after { top: 50%; left: calc(100% + 8px); transform: translateY(-50%); }
+}
+[data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; transition: opacity 0s 0.45s; }
+@media (hover: none) { [data-tip]::after { display: none; } }
+
+@media (forced-colors: active) {
+  .zone, .zone[data-selected='true'] { outline: 2px solid CanvasText; box-shadow: none; }
+  .zone[data-selected='true'] { outline-color: Highlight; }
+  .guide-line { stroke: Highlight; }
+}
