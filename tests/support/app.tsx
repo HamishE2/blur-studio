@@ -38,10 +38,11 @@ export async function openApp(source: Canvas) {
   await settle();
 
   const stage = get('[role="region"]');
-  // The image is centred in the 1000 x 800 area at 100%.
-  const left = Math.round((1000 - source.width) / 2), top = Math.round((800 - source.height) / 2);
+  // Where the image is on screen. It moves when a crop is set, and stays the same during a press.
+  let left = 0, top = 0;
   const focusable = (el: Element | null) => el?.closest<HTMLElement>('button, input, [tabindex]') ?? null;
   const pointer = async (type: string, target: Element, x: number, y: number, init: PointerEventInit = {}) => {
+    if (type === 'pointerdown') { const sheet = stage.querySelector<HTMLElement>('.checker')!; left = parseFloat(sheet.style.left); top = parseFloat(sheet.style.top); }
     await act(async () => {
       target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, button: 0, clientX: left + x, clientY: top + y, ...init }));
     });
@@ -98,7 +99,7 @@ export async function openApp(source: Canvas) {
     names: () => [...document.querySelectorAll('ul[aria-label^="Zones"] li button[aria-pressed]')].map(b => b.querySelector('.truncate')!.textContent),
     /** Position panel values of the selected zone. */
     size: () => ['X', 'Y', 'Width', 'Height'].map(label => Number(app.byLabel<HTMLInputElement>(label).value)),
-    warning: () => [...document.querySelectorAll('[role="dialog"]')].find(d => d.textContent?.includes('hidden')) ?? null,
+    warning: () => [...document.querySelectorAll('[role="dialog"]')].find(d => d.textContent?.includes('brings back')) ?? null,
     alert: () => document.querySelector('[role="alert"]')?.textContent ?? null,
     undoSteps: async () => {
       let steps = 0;

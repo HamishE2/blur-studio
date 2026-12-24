@@ -9,7 +9,7 @@ import { ZoneCanvas, renderZones, type LocalImage, type ShapeType, type Zone } f
 import { cn } from '@/lib/utils';
 import { snapRect, type AlignmentGuide, type Rect } from '@/lib/alignment-guides';
 import { resizeHandles, resizeZone, overlapClick, type ResizeHandle, type OverlapClick } from '@/lib/zone-geometry';
-import { revealsHidden } from '@/lib/hidden-content';
+import { bringsBack, type BroughtBack } from '@/lib/hidden-content';
 import { edgeColor, hasTransparency, normalizeHex, pixelColor, readPixels, type Pixels } from '@/lib/sample';
 
 type DrawTool = 'blur' | 'fill' | 'rect' | 'ellipse' | 'lift';
@@ -117,9 +117,9 @@ export function HomePage() {
   /** Zones-list drag: the zone being dragged and the gap it would drop into. */
   const [listDrag, setListDrag] = useState<{ id: string; gap: number | null } | null>(null);
   const [crop, setCropState] = useState<Rect | null>(null);
-  /** An edit that would make a moved area show hidden content, waiting for a yes. */
-  const [reveal, setReveal] = useState<{ next: Zone[]; before: Snapshot; select?: string[] } | null>(null);
-  /** Zones to draw instead of the current ones while a drag would show hidden content. */
+  /** An edit that would make a moved area bring back hidden or cropped-out content, waiting for a yes. */
+  const [reveal, setReveal] = useState<{ next: Zone[]; before: Snapshot; select?: string[]; what: BroughtBack } | null>(null);
+  /** Zones to draw instead of the current ones while a drag would bring something back. */
   const [held, setHeld] = useState<Zone[] | null>(null);
 
   const spaceHeld = useRef(false);
@@ -201,22 +201,23 @@ export function HomePage() {
     const p = getPixels(); if (!p) return list;
     return list.map(z => takesFill(z) && z.auto ? { ...z, fill: autoColor(p, z) } : z);
   };
-  /** Whether an edit would make a moved area bring back something hidden. */
-  const bringsBack = (before: Zone[], next: Zone[]) => {
-    if (!image || ![...before, ...next].some(z => z.kind === 'lift')) return false;
+  /** Whether an edit would make a moved area bring back something hidden or cropped out. */
+  const broughtBack = (before: Snapshot, next: Zone[]) => {
+    if (!image || ![...before.zones, ...next].some(z => z.kind === 'lift')) return null;
     const data = getPixels();
     if (data && pixels.current) pixels.current.seeThrough ??= hasTransparency(data);
-    return revealsHidden(before, next, image, pixels.current?.seeThrough ? data : null);
+    return bringsBack(before.zones, next, image, pixels.current?.seeThrough ? data : null, before.crop);
   };
   const apply = (next: Zone[], before: Snapshot, select?: string[]) => { remember(before); setZones(resample(next)); if (select) setSelected(select); };
-  /** Records an edit, and selects `select` with it. Asks first, and returns false, when a moved area would bring back content that is hidden now. */
+  /** Records an edit, and selects `select` with it. Asks first, and returns false, when a moved area would bring back content that is hidden or cropped out now. */
   const commit = (next: Zone[], before = snapshot(), select?: string[]): boolean => {
-    if (!bringsBack(before.zones, next)) { apply(next, before, select); return true; }
-    setZones(before.zones); setReveal({ next, before, select });
+    const what = broughtBack(before, next);
+    if (!what) { apply(next, before, select); return true; }
+    setZones(before.zones); setReveal({ next, before, select, what });
     return false;
   };
-  /** Shows a drag in progress. The picture itself waits while the drag would show hidden content. */
-  const showDrag = (g: Gesture) => { setZones(g.latest); setHeld(bringsBack(g.before.zones, g.latest) ? g.before.zones : null); };
+  /** Shows a drag in progress. The picture itself waits while the drag would bring something back. */
+  const showDrag = (g: Gesture) => { setZones(g.latest); setHeld(broughtBack(g.before, g.latest) ? g.before.zones : null); };
   const editSelected = (fn: (z: Zone) => Zone | null) => commit(zones.map(z => selected.includes(z.id) ? fn(z) ?? z : z));
 
   const setTool = (next: Tool, target?: PickTarget) => {
@@ -1049,8 +1050,8 @@ export function HomePage() {
 
     <Dialog open={reveal !== null} onOpenChange={open => { if (!open) setReveal(null); }}>
       <DialogContent aria-describedby="reveal-text" className="max-w-sm p-5">
-        <DialogTitle className="mb-4 text-sm font-semibold">Show hidden content?</DialogTitle>
-        <p id="reveal-text">Moved areas always use the original image, so this change brings back something you’ve hidden. It will be visible again here and in the export.</p>
+        <DialogTitle className="mb-4 text-sm font-semibold">{reveal?.what === 'cropped' ? 'Show cropped-out content?' : 'Show hidden content?'}</DialogTitle>
+        <p id="reveal-text">Moved areas always use the original image, so this change brings back something you’ve {reveal?.what === 'cropped' ? 'cropped out' : 'hidden'}. It will be visible again here and in the export.</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" onClick={() => setReveal(null)}>Cancel</Button>
           <Button onClick={() => { if (reveal) apply(reveal.next, reveal.before, reveal.select); setReveal(null); }}>Show it</Button>

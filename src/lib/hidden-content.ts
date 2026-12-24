@@ -1,4 +1,5 @@
 import { zoneBounds, type Zone } from '@/components/zone-canvas';
+import type { Rect } from '@/lib/alignment-guides';
 import type { Pixels } from '@/lib/sample';
 
 type Size = { width: number; height: number };
@@ -75,8 +76,9 @@ function opaqueRuns(image: Size, pixels: Pixels | null): Runs {
 /**
  * Works out what can be seen of the original image with a set of zones, row by row.
  * `solid` is how opaque moved content has to be to count as covering what is under it.
+ * With a `crop`, only what is inside it on screen counts as seen.
  */
-function scene(list: Zone[], image: Size, runs: Runs, solid: number) {
+function scene(list: Zone[], image: Size, runs: Runs, solid: number, crop: Rect | null) {
   const zones = place(list, image);
   /** What is left of `pieces` under a zone. `row` is the row on screen, and `shift` turns a screen x into a piece's x. */
   const under = (pieces: Piece[], z: Placed, row: number, shift: number): Piece[] => {
@@ -100,21 +102,24 @@ function scene(list: Zone[], image: Size, runs: Runs, solid: number) {
     if (!inner) return change(pieces, at(outer));
     return change(change(pieces, at([outer[0], inner[0]])), at([inner[1], outer[1]]));
   };
+  const cropped = (pieces: Piece[], row: number, shift: number) => !crop ? pieces
+    : row < crop.y || row >= crop.y + crop.h ? [] : keep(pieces, [crop.x + shift, crop.x + crop.w + shift]);
   /** Pixels with nothing in them can't show anything. */
   const original = (row: number): Piece[] => runs(row, 1).map(([start, end]) => ({ start, end, blur: 0 }));
 
   /** What a moved area shows of one row of the original image. */
   const moved = (at: number, row: number): Piece[] => {
     const lift = zones[at];
-    let pieces = keep(original(row), rowSpan(lift, lift.sx, row + .5 - lift.sy));
-    for (let i = at + 1; i < zones.length && pieces.length; i++) pieces = under(pieces, zones[i], row + lift.y - lift.sy, lift.sx - lift.x);
+    const target = row + lift.y - lift.sy, shift = lift.sx - lift.x;
+    let pieces = cropped(keep(original(row), rowSpan(lift, lift.sx, row + .5 - lift.sy)), target, shift);
+    for (let i = at + 1; i < zones.length && pieces.length; i++) pieces = under(pieces, zones[i], target, shift);
     return pieces;
   };
   /** The gap a moved area leaves on one row. */
   const gap = (at: number, row: number) => rowSpan(zones[at], zones[at].sx, row + .5 - zones[at].sy);
   /** What one row of the original image still shows in its own place. */
   const inPlace = (row: number): Piece[] => {
-    let pieces = original(row);
+    let pieces = cropped(original(row), row, 0);
     zones.forEach((z, i) => { if (z.kind === 'lift') pieces = change(pieces, gap(i, row)); });
     for (const z of zones) pieces = under(pieces, z, row, 0);
     return pieces;
@@ -128,11 +133,16 @@ function scene(list: Zone[], image: Size, runs: Runs, solid: number) {
   return { zones, moved, gap, inPlace, visible };
 }
 
+type Scene = ReturnType<typeof scene>;
+
 /** A drag compares many states with the same starting point, so that one is kept until it changes. */
-let start: { zones: Zone[]; pixels: Pixels | null; runs: Runs; scene: ReturnType<typeof scene> } | null = null;
+let start: { zones: Zone[]; pixels: Pixels | null; crop: string; runs: Runs; whole: Scene; kept: Scene | null } | null = null;
 
 const source = (z: Zone) => [z.w, z.h, z.sx, z.sy, z.shape, z.radius].join();
 const placement = (z: Zone) => [z.x, z.y, source(z)].join();
+
+/** What an edit would bring back: something covered, or something cropped out. */
+export type BroughtBack = 'hidden' | 'cropped';
 
 /**
  * Whether going from `before` to `after` makes a moved area bring back part of the original image that
@@ -141,24 +151,33 @@ const placement = (z: Zone) => [z.x, z.y, source(z)].join();
  * restacked or removed count: taking a blur or fill away is a choice to show what is under it.
  * `pixels` is the original image if parts of it are see-through, and null if none are.
  */
-export function revealsHidden(before: Zone[], after: Zone[], image: Size, pixels: Pixels | null = null): boolean {
-  if (![...before, ...after].some(z => z.kind === 'lift')) return false;
-  if (start?.zones !== before || start.pixels !== pixels) {
+export function bringsBack(before: Zone[], after: Zone[], image: Size, pixels: Pixels | null = null, crop: Rect | null = null): BroughtBack | null {
+  if (![...before, ...after].some(z => z.kind === 'lift')) return null;
+  const cropKey = crop ? [crop.x, crop.y, crop.w, crop.h].join() : '';
+  if (start?.zones !== before || start.pixels !== pixels || start.crop !== cropKey) {
     const runs = start?.pixels === pixels && pixels ? start.runs : opaqueRuns(image, pixels);
-    start = { zones: before, pixels, runs, scene: scene(before, image, runs, 128) };
+    start = { zones: before, pixels, crop: cropKey, runs, whole: scene(before, image, runs, 128, null), kept: crop && scene(before, image, runs, 128, crop) };
   }
-  const { runs, scene: was } = start, now = scene(after, image, runs, 255);
+  const { runs, whole, kept } = start;
   // Covers deleted in the same edit were taken away on purpose, so what they alone hid doesn't count.
   const left = new Set(after.map(z => z.id)), remaining = before.filter(z => z.kind === 'lift' || left.has(z.id));
-  const uncovered = remaining.length < before.length ? scene(remaining, image, runs, 128) : null;
+  /** Compares both states in full, or only inside the crop. */
+  const shows = (was: Scene, within: Rect | null) => {
+    const uncovered = remaining.length < before.length ? scene(remaining, image, runs, 128, within) : null;
+    return showsMore(was, uncovered, scene(after, image, runs, 255, within), before, after);
+  };
+  if (shows(whole, null)) return 'hidden';
+  return kept && shows(kept, crop) ? 'cropped' : null;
+}
+
+function showsMore(was: Scene, uncovered: Scene | null, now: Scene, before: Zone[], after: Zone[]): boolean {
   /** Whether any of `pieces` is clearer than it was anywhere before. */
   const clearer = (pieces: Piece[], row: number) => pieces.some(piece => {
     let rest = [piece];
     for (const seen of [...was.visible(row), ...(uncovered?.visible(row) ?? [])]) if (seen.blur <= piece.blur) rest = change(rest, [seen.start, seen.end]);
     return rest.length > 0;
   });
-
-  const shows = now.zones.some((lift, i) => {
+  return now.zones.some((lift, i) => {
     if (lift.kind !== 'lift') return false;
     const at = before.findIndex(z => z.id === lift.id);
     if (at >= 0 && placement(before[at]) === placement(after[i])) {
@@ -167,8 +186,7 @@ export function revealsHidden(before: Zone[], after: Zone[], image: Size, pixels
     }
     for (let row = lift.sy; row < lift.sy + lift.h; row++) if (clearer(now.moved(i, row), row)) return true;
     return false;
-  });
-  return shows || was.zones.some((lift, i) => {
+  }) || was.zones.some((lift, i) => {
     if (lift.kind !== 'lift') return false;
     const next = after.find(z => z.id === lift.id);
     if (next && source(before[i]) === source(next)) return false;

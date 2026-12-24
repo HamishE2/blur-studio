@@ -329,3 +329,99 @@ describe('the warning for content hidden in other ways', () => {
     expect(app.warning()).toBeNull();
   });
 });
+
+describe('the warning for content that was cropped out', () => {
+  /** Keeps (160, 60) to (380, 280), which leaves the hidden thing at (100, 100) out. */
+  const cropped = async () => {
+    const app = await open();
+    await app.key('G', { shiftKey: true }); // no snapping
+    await app.key('c');
+    await app.drag([160, 60], [380, 280]);
+    await app.key('Enter');
+    expect(await leaked(app)).toBe(0);
+    return app;
+  };
+  const asksAboutCrop = (app: App) => {
+    expect(app.warning()?.textContent).toContain('Show cropped-out content?');
+    expect(app.warning()?.textContent).toContain('something you’ve cropped out');
+    expect(app.warning()?.textContent).not.toContain('hidden');
+  };
+  /** Draws a moved area from inside the crop out over the edge. That alone brings nothing back. */
+  const drawnPastTheEdge = async () => {
+    const app = await cropped();
+    await app.draw('m', [180, 130, -90, -40]);
+    expect(app.size()).toEqual([90, 90, 90, 40]);
+    expect(app.warning()).toBeNull();
+    expect(await leaked(app)).toBe(0);
+    return app;
+  };
+  it('comes when an area drawn past the edge is dragged in, before it is shown', async () => {
+    const app = await drawnPastTheEdge();
+    await app.drag([170, 110], [340, 210], { onMove: async () => { expect(await app.shown(280, 210)).toEqual(WHITE); } });
+    asksAboutCrop(app);
+    await answer(app, 'Cancel');
+    expect(app.size()).toEqual([90, 90, 90, 40]);
+    expect(await leaked(app)).toBe(0);
+    await app.drag([170, 110], [340, 210]);
+    await answer(app, 'Show it');
+    expect(await leaked(app)).toBe(800);
+    // In view now, so moving it on doesn't ask again.
+    await app.drag([280, 210], [280, 150]);
+    expect(app.warning()).toBeNull();
+  });
+  it('comes for a typed position, arrow keys and a duplicate', async () => {
+    const app = await drawnPastTheEdge();
+    await app.type(app.byLabel('X'), '250'); await app.key('Enter');
+    asksAboutCrop(app);
+    await answer(app, 'Cancel');
+    for (const press of [() => app.key('ArrowRight', { shiftKey: true }), () => app.key('d', { ctrlKey: true })]) {
+      await press();
+      asksAboutCrop(app);
+      await answer(app, 'Cancel');
+      expect(app.names()).toEqual(['Moved area 1']);
+    }
+    expect(await leaked(app)).toBe(0);
+  });
+  it('comes when an area already moved in is resized to take in more', async () => {
+    const app = await cropped();
+    await app.draw('m', [165, 90, 40, 40]);
+    await app.drag([185, 110], [345, 210]);
+    expect(app.warning()).toBeNull();
+    await app.drag([325, 210], [240, 210], { target: app.get('[data-resize="w"]'), onMove: async () => { expect(await app.shown(280, 210)).toEqual(WHITE); } });
+    asksAboutCrop(app);
+    await answer(app, 'Cancel');
+    expect(app.size()).toEqual([325, 190, 40, 40]);
+    expect(await leaked(app)).toBe(0);
+    await app.type(app.byLabel('X'), '300'); await app.key('Enter');
+    expect(app.warning()).toBeNull();
+  });
+  it('comes when deleting a moved area puts back what was moved out of the crop', async () => {
+    const app = await cropped();
+    await app.draw('m', [245, 95, 50, 30]);
+    await app.type(app.byLabel('X'), '20'); await app.key('Enter');
+    expect(app.warning()).toBeNull();
+    await app.key('Delete');
+    asksAboutCrop(app);
+  });
+  it('stays away for areas that stay inside the crop, and once there is no crop', async () => {
+    const app = await cropped();
+    await app.draw('m', [240, 90, 60, 40]);
+    await app.drag([270, 110], [270, 210]);
+    expect(app.warning()).toBeNull();
+    await app.key('c');
+    await app.click(app.button('Reset'));
+    await app.key('Escape');
+    await app.draw('m', [90, 90, 60, 40]);
+    await app.drag([120, 110], [320, 250]);
+    expect(app.warning()).toBeNull();
+  });
+  it('says hidden, not cropped out, when it was covered as well', async () => {
+    const app = await open();
+    await app.draw('f', COVER);
+    await app.key('c');
+    await app.drag([155, 60], [380, 280]);
+    await app.key('Enter');
+    await app.draw('m', [180, 130, -90, -40]);
+    expect(app.warning()?.textContent).toContain('Show hidden content?');
+  });
+});
