@@ -123,6 +123,8 @@ export function HomePage() {
   const [held, setHeld] = useState<Zone[] | null>(null);
 
   const spaceHeld = useRef(false);
+  /** The blur slider was last changed with a key, not dragged. */
+  const sliderKeyed = useRef(false);
   /** An arrow key is being held, and whether that hold has its undo step yet. */
   const arrowHold = useRef<'held' | 'recorded' | null>(null);
   /** Focus last moved by a press (mouse, touch or pen) rather than with Tab. */
@@ -922,8 +924,10 @@ export function HomePage() {
         {tool !== 'crop' && showBlurPanel && <Panel title="Blur">
           <div className="flex items-center gap-2.5">
             <Slider aria-label="Blur radius" value={[blurValue]} min={1} max={50} step={1} disabled={!image || exporting}
-              onPointerDownCapture={commitTyping}
-              onValueChange={([v]) => { pendingBefore.current ??= snapshot(); updateBlur(v); }}
+              onKeyDownCapture={() => { sliderKeyed.current = true; }} onPointerMoveCapture={() => { sliderKeyed.current = false; }}
+              onPointerDownCapture={e => { sliderKeyed.current = false; commitTyping(e); }}
+              // A drag is recorded when it ends. A key press is a whole change, and the slider reports its end before the change itself.
+              onValueChange={([v]) => { if (sliderKeyed.current) remember(); else pendingBefore.current ??= snapshot(); updateBlur(v); }}
               onValueCommit={() => flushPending()} />
             <NumberField aria-label="Blur radius in pixels" className="w-16 shrink-0" suffix="px" value={blurValue} disabled={!image || exporting}
               onCommit={v => { remember(); updateBlur(v); }} />

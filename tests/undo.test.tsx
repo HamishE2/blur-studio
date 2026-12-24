@@ -53,6 +53,22 @@ describe('undo after holding an arrow key', () => {
     expect(app.byLabel<HTMLInputElement>('Blur radius in pixels').value).toBe('22');
     expect(await app.undoSteps()).toBe(3);
   });
+  it.each(['Ctrl+Z', 'the Undo button'])('goes back one press of the blur slider at a time with %s', async how => {
+    const app = await openApp(blank());
+    await app.draw('b', [50, 100, 50, 50]);
+    await act(async () => app.get('[role="slider"]').focus());
+    for (const key of ['ArrowRight', 'ArrowRight', 'PageUp']) await app.key(key);
+    const radius = () => app.byLabel<HTMLInputElement>('Blur radius in pixels').value;
+    expect(radius()).toBe('24');
+    for (const value of ['14', '13', '12']) {
+      if (how === 'Ctrl+Z') await app.key('z', { ctrlKey: true }); else await act(async () => app.byLabel('Undo').click());
+      expect(app.names()).toEqual(['Blur 1']);
+      expect(radius()).toBe(value);
+    }
+    // Pressing the canvas records nothing more, so Redo is still there.
+    await app.drag([350, 250], [350, 250]);
+    expect(app.byLabel<HTMLButtonElement>('Redo').disabled).toBe(false);
+  });
   it('records a second zone moved without letting go', async () => {
     const app = await openApp(blank());
     await app.draw('f', [50, 100, 50, 50]);
