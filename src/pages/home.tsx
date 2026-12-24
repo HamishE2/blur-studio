@@ -118,6 +118,8 @@ export function HomePage() {
   const [crop, setCropState] = useState<Rect | null>(null);
 
   const spaceHeld = useRef(false);
+  /** An arrow key is being held, and whether that hold has its undo step yet. */
+  const arrowHold = useRef<'held' | 'recorded' | null>(null);
   /** Focus last moved by a press (mouse, touch or pen) rather than with Tab. */
   const pressedLast = useRef(false);
   const lastClick = useRef<OverlapClick | null>(null);
@@ -161,7 +163,13 @@ export function HomePage() {
 
   // History
   const snapshot = (): Snapshot => ({ zones, selected, intensity, crop });
-  const remember = (s = snapshot()) => { setPast(h => [...h.slice(-(HISTORY_LIMIT - 1)), s]); setFuture([]); };
+  const remember = (s = snapshot()) => {
+    setFuture([]);
+    // Holding an arrow key is one step, however many times it repeats.
+    if (arrowHold.current === 'recorded') return;
+    if (arrowHold.current === 'held') arrowHold.current = 'recorded';
+    setPast(h => [...h.slice(-(HISTORY_LIMIT - 1)), s]);
+  };
   const restore = (s: Snapshot) => { setZones(s.zones); setSelected(s.selected); setIntensity(s.intensity); setCropState(s.crop); };
   const undo = () => {
     const s = past.at(-1); if (!s) return;
@@ -708,13 +716,20 @@ export function HomePage() {
       if (file) { e.preventDefault(); handlers.current?.open(file); }
     };
     const blockDrop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
-    const press = () => { pressedLast.current = true; };
-    const keyFirst = (e: KeyboardEvent) => { if (e.key === 'Tab') pressedLast.current = false; };
+    const press = () => { pressedLast.current = true; if (arrowHold.current) arrowHold.current = 'held'; };
+    const keyFirst = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') pressedLast.current = false;
+      if (!e.key.startsWith('Arrow')) arrowHold.current = null;
+      else if (!e.repeat || !arrowHold.current) arrowHold.current = 'held';
+    };
+    const keyLast = () => { arrowHold.current = null; };
     window.addEventListener('pointerdown', press, true);
     window.addEventListener('keydown', keyFirst, true);
+    window.addEventListener('keyup', keyLast, true);
     window.addEventListener('keydown', keydown);
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', release);
+    window.addEventListener('blur', keyLast);
     window.addEventListener('paste', paste);
     window.addEventListener('dragover', blockDrop);
     window.addEventListener('drop', blockDrop);
@@ -722,9 +737,11 @@ export function HomePage() {
     return () => {
       window.removeEventListener('pointerdown', press, true);
       window.removeEventListener('keydown', keyFirst, true);
+      window.removeEventListener('keyup', keyLast, true);
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
       window.removeEventListener('blur', release);
+      window.removeEventListener('blur', keyLast);
       window.removeEventListener('paste', paste);
       window.removeEventListener('dragover', blockDrop);
       window.removeEventListener('drop', blockDrop);
