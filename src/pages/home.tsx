@@ -18,7 +18,8 @@ type PickTarget = 'fill' | 'stroke';
 type View = { zoom: number; x: number; y: number };
 /** `crop` is null when the whole image is kept. */
 type Snapshot = { zones: Zone[]; selected: string[]; intensity: number; crop: Rect | null };
-type ShapeStyle = { fill: string | null; stroke: string | null; strokeWidth: number; radius: number };
+/** `empty`: the fill was last taken off, so the next box starts without one if it has an outline to show it by. */
+type ShapeStyle = { fill: string | null; empty: boolean; stroke: string | null; strokeWidth: number; radius: number };
 type Gesture = {
   type: 'create' | 'move' | 'resize' | 'pan' | 'crop-create' | 'crop-move' | 'crop-resize'; tool?: DrawTool;
   x: number; y: number; before: Snapshot; original?: Zone; handle?: ResizeHandle; cropStart?: Rect;
@@ -98,7 +99,7 @@ export function HomePage() {
   const [tool, setToolState] = useState<Tool>('blur');
   const [pickTarget, setPickTarget] = useState<PickTarget>('fill');
   const [intensity, setIntensity] = useState(12);
-  const [shapeStyle, setShapeStyle] = useState<ShapeStyle>({ fill: '#d9d9d9', stroke: null, strokeWidth: 2, radius: 0 });
+  const [shapeStyle, setShapeStyle] = useState<ShapeStyle>({ fill: '#d9d9d9', empty: false, stroke: null, strokeWidth: 2, radius: 0 });
   const [view, setView] = useState<View>({ zoom: 1, x: 0, y: 0 });
   const [preview, setPreview] = useState<Zone | null>(null);
   const [smartGuides, setSmartGuides] = useState(true);
@@ -366,7 +367,7 @@ export function HomePage() {
     if (kind === 'blur') return { ...base, kind: 'blur' };
     if (kind === 'fill') return { ...base, fill: '#ffffff', auto: true };
     if (kind === 'lift') return { ...base, kind: 'lift', fill: '#ffffff', auto: true };
-    return { ...base, shape: kind === 'ellipse' ? 'ellipse' : 'rect', fill: shapeStyle.fill, stroke: shapeStyle.stroke, radius: kind === 'rect' ? shapeStyle.radius : 0 };
+    return { ...base, shape: kind === 'ellipse' ? 'ellipse' : 'rect', fill: shapeStyle.empty && shapeStyle.stroke ? null : shapeStyle.fill, stroke: shapeStyle.stroke, radius: kind === 'rect' ? shapeStyle.radius : 0 };
   }
   function addZone(kind: DrawTool, full = false) {
     if (!image || locked) return;
@@ -437,7 +438,7 @@ export function HomePage() {
     const next = zones.map(z => !selected.includes(z.id) ? z
       : target === 'fill' ? (takesFill(z) ? { ...z, fill: color, auto: false } : z)
       : (z.kind === 'shape' ? { ...z, stroke: color } : z));
-    if (strokeTargets.length) setShapeStyle(s => ({ ...s, [target]: color }));
+    if (strokeTargets.length) setShapeStyle(s => ({ ...s, [target]: color, ...(target === 'fill' ? { empty: false } : {}) }));
     if (live) { pendingBefore.current ??= snapshot(); setZones(next); return; }
     commit(next, pendingBefore.current ?? snapshot()); pendingBefore.current = null;
   }
@@ -448,7 +449,7 @@ export function HomePage() {
   function toggleFill(on: boolean) {
     const color = shapeStyle.fill ?? '#d9d9d9';
     editSelected(z => z.kind === 'shape' ? { ...z, fill: on ? color : null, auto: false } : null);
-    if (on) setShapeStyle(s => ({ ...s, fill: color }));
+    setShapeStyle(s => ({ ...s, fill: color, empty: !on }));
   }
   function toggleStroke(on: boolean) {
     const color = shapeStyle.stroke ?? '#1f1f1f';
