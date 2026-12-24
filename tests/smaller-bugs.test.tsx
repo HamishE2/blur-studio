@@ -38,3 +38,17 @@ it.each(['C++ code', 'a (b', '[x', 'cost $5?'])('duplicates a zone called %s (BL
   await app.key('d', { ctrlKey: true });
   expect(app.names()).toEqual([`${name} 2`, `${name} 1`, name]);
 });
+
+it('keeps the last movement of a fast crop (BLUR-9)', async () => {
+  const app = await openApp(blank());
+  await app.key('c');
+  const send = (type: string, x: number, y: number) => app.stage.dispatchEvent(new PointerEvent(type,
+    { bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, button: 0, clientX: 300 + x, clientY: 250 + y }));
+  await app.pointer('pointerdown', app.stage, 50, 50);
+  await app.pointer('pointermove', app.stage, 150, 150);
+  // The button comes up before the screen has caught up with the last move.
+  await act(async () => { send('pointermove', 250, 200); send('pointerup', 250, 200); });
+  expect(['X', 'Y', 'width', 'height'].map(f => app.byLabel<HTMLInputElement>(`Crop ${f}`).value)).toEqual(['50', '50', '200', '150']);
+  const image = await app.exported();
+  expect([image.width, image.height]).toEqual([200, 150]);
+});

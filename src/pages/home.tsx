@@ -23,6 +23,8 @@ type Gesture = {
   type: 'create' | 'move' | 'resize' | 'pan' | 'crop-create' | 'crop-move' | 'crop-resize'; tool?: DrawTool;
   x: number; y: number; before: Snapshot; original?: Zone; handle?: ResizeHandle; cropStart?: Rect;
   view: View; client: { x: number; y: number }; latest: Zone[]; preview: Zone | null;
+  /** The crop as last dragged. The screen may not have caught up with it when the button comes up. */
+  crop?: Rect;
 };
 
 const MAX_ZONES = 60, MAX_BYTES = 25 * 1024 * 1024, MAX_PIXELS = 12_000_000, MAX_SIDE = 6000;
@@ -486,11 +488,12 @@ export function HomePage() {
   }
   function cropMove(g: Gesture, p: { x: number; y: number }, shift: boolean) {
     if (!image || !g.cropStart) return;
+    const show = (r: Rect) => { g.crop = r; setCropState(r); };
     const s = g.cropStart, dx = p.x - g.x, dy = p.y - g.y;
     const imageBounds = { minX: 0, maxX: image.width, minY: 0, maxY: image.height };
     if (g.type === 'crop-resize' && g.handle) {
       const r = resizeZone({ id: 'crop', ...s }, g.handle, dx, dy, image, zones, zoom, smartGuides);
-      setGuides(r.guides); setCropState(r.rect); return;
+      setGuides(r.guides); show(r.rect); return;
     }
     if (g.type === 'crop-move') {
       const minX = -s.x, maxX = image.width - s.x - s.w, minY = -s.y, maxY = image.height - s.y - s.h;
@@ -498,7 +501,7 @@ export function HomePage() {
       const rect = { ...s, x: s.x + (lock === 'y' ? 0 : clamp(dx, minX, maxX)), y: s.y + (lock === 'x' ? 0 : clamp(dy, minY, maxY)) };
       const r = smartGuides ? snapRect(rect, zones, [], zoom, 'move', { minX: s.x + minX, maxX: s.x + maxX, minY: s.y + minY, maxY: s.y + maxY }) : { rect, guides: [] };
       setGuides(lock ? r.guides.filter(gd => gd.axis === lock) : r.guides);
-      setCropState({ x: lock === 'y' ? s.x : r.rect.x, y: lock === 'x' ? s.y : r.rect.y, w: s.w, h: s.h }); return;
+      show({ x: lock === 'y' ? s.x : r.rect.x, y: lock === 'x' ? s.y : r.rect.y, w: s.w, h: s.h }); return;
     }
     const end = { x: clamp(p.x, 0, image.width), y: clamp(p.y, 0, image.height), w: 0, h: 0 };
     const r = smartGuides && !shift ? snapRect(end, zones, [], zoom, 'point', imageBounds) : { rect: end, guides: [] };
@@ -508,10 +511,11 @@ export function HomePage() {
       ex = g.x + Math.sign(ex - g.x || 1) * size; ey = g.y + Math.sign(ey - g.y || 1) * size;
     }
     setGuides(r.guides);
-    setCropState({ x: Math.min(g.x, ex), y: Math.min(g.y, ey), w: Math.abs(ex - g.x), h: Math.abs(ey - g.y) });
+    show({ x: Math.min(g.x, ex), y: Math.min(g.y, ey), w: Math.abs(ex - g.x), h: Math.abs(ey - g.y) });
   }
   function cropEnd(g: Gesture) {
-    const next = crop && crop.w * zoom >= 4 && crop.h * zoom >= 4 ? roundRect(crop) : null;
+    const last = g.crop ?? crop;
+    const next = last && last.w * zoom >= 4 && last.h * zoom >= 4 ? roundRect(last) : null;
     if (!next) { setCropState(g.before.crop); return; }
     setCrop(next);
     const stored = image && next.x <= 0 && next.y <= 0 && next.w >= image.width && next.h >= image.height ? null : next;
