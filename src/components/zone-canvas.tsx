@@ -82,7 +82,9 @@ export function renderZones(output: HTMLCanvasElement, image: LocalImage, zones:
         continue;
       }
 
-      const pad = Math.ceil(zone.blur * 2.5);
+      // The blur reaches about three radii, so the extended edges go a little past that. Any less
+      // and the zone's own edges could turn slightly see-through.
+      const pad = Math.ceil(zone.blur * 3) + 2;
       tile.width = blurred.width = w + pad * 2;
       tile.height = blurred.height = h + pad * 2;
       tc.drawImage(output, x, y, w, h, pad, pad, w, h);
@@ -98,6 +100,9 @@ export function renderZones(output: HTMLCanvasElement, image: LocalImage, zones:
       bc.drawImage(tile, 0, 0);
       bc.filter = 'none';
       ctx.save(); shapePath(ctx, zone, x, y, w, h); ctx.clip();
+      // Remove the sharp pixels first. Where the image is see-through the blurred copy is too,
+      // so anything left underneath would still be readable.
+      ctx.clearRect(x, y, w, h);
       ctx.drawImage(blurred, pad, pad, w, h, x, y, w, h);
       ctx.restore();
     }
