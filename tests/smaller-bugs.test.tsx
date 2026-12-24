@@ -161,3 +161,50 @@ describe('actions that change nothing (BLUR-20)', () => {
     expect(await app.undoSteps()).toBe(2);
   });
 });
+
+describe('undo after the blur slider is dragged (BLUR-8)', () => {
+  const slider = () => document.querySelector('[role="slider"]')!.closest<HTMLElement>('.touch-none')!;
+  /** Drags the slider to each position in turn. jsdom has no layout, so the track is given one: 1 px per step. */
+  const slide = async (app: App, stops: number[]) => {
+    const el = slider();
+    el.getBoundingClientRect = () => ({ left: 0, width: 49, top: 0, height: 20, right: 49, bottom: 20, x: 0, y: 0, toJSON() {} });
+    const send = (type: string, value: number) => app.pointer(type, el, 0, 0, { clientX: value - 1, clientY: 0 });
+    await send('pointerdown', stops[0]);
+    for (const stop of stops.slice(1)) await send('pointermove', stop);
+    await send('pointerup', stops.at(-1)!);
+    await send('lostpointercapture', stops.at(-1)!);
+  };
+  it('goes back one step at a time when the slider ended where it started', async () => {
+    const app = await openApp(blank());
+    await app.draw('b', [20, 20, 50, 50]);
+    await slide(app, [12, 30, 12]);
+    expect(radius(app)).toBe('12');
+    await app.click(app.byLabel('Add blur'));
+    await app.click(app.byLabel('Add blur'));
+    await app.drag([390, 290], [390, 290]);
+    expect(app.names().length).toBe(3);
+    for (const left of [2, 1, 0]) { await undo(app); expect(app.names().length).toBe(left); }
+  });
+  it('records a slide that ended somewhere else as one step', async () => {
+    const app = await openApp(blank());
+    await app.draw('b', [20, 20, 50, 50]);
+    await slide(app, [12, 30, 25]);
+    expect(radius(app)).toBe('25');
+    await undo(app);
+    expect(radius(app)).toBe('12');
+  });
+  it('records a slide back to the start that evened out several zones', async () => {
+    const app = await openApp(blank());
+    await app.draw('b', [20, 20, 50, 50]);
+    await app.type(app.byLabel('Blur radius in pixels'), '40'); await app.key('Enter');
+    await app.draw('b', [120, 20, 50, 50]);
+    await app.type(app.byLabel('Blur radius in pixels'), '12'); await app.key('Enter');
+    await app.key('a', { ctrlKey: true });
+    const values = () => [...document.querySelectorAll('ul[aria-label^="Zones"] .font-mono')].map(el => el.textContent);
+    expect(values()).toEqual(['12', '40']);
+    await slide(app, [12, 30, 12]);
+    expect(values()).toEqual(['12', '12']);
+    await undo(app);
+    expect(values()).toEqual(['12', '40']);
+  });
+});

@@ -442,7 +442,8 @@ export function HomePage() {
     commit(next, pendingBefore.current ?? snapshot()); pendingBefore.current = null;
   }
   function flushPending() {
-    if (pendingBefore.current) { remember(pendingBefore.current); pendingBefore.current = null; }
+    if (pendingBefore.current && differs(pendingBefore.current)) remember(pendingBefore.current);
+    pendingBefore.current = null;
   }
   function toggleFill(on: boolean) {
     const color = shapeStyle.fill ?? '#d9d9d9';
@@ -936,7 +937,8 @@ export function HomePage() {
             <Slider aria-label="Blur radius" value={[blurValue]} min={1} max={50} step={1} disabled={!image || exporting}
               onPointerDownCapture={commitTyping}
               onValueChange={([v]) => { pendingBefore.current ??= snapshot(); updateBlur(v, true); }}
-              onValueCommit={() => flushPending()} />
+              // The slider reports no commit when it ends where it started, so the end of the press is recorded too.
+              onValueCommit={flushPending} onLostPointerCapture={flushPending} />
             <NumberField aria-label="Blur radius in pixels" className="w-16 shrink-0" suffix="px" value={blurValue} disabled={!image || exporting}
               onCommit={v => updateBlur(v)} />
           </div>
