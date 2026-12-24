@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Circle, Crop, Eye, Hand, Keyboard, Magnet, Minus, Move, MousePointer2, PaintBucket, Pipette, Plus, Redo2, Square, SquareDashed, Trash2, Undo2, X, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
@@ -506,6 +507,14 @@ export function HomePage() {
   }
   function resetCrop() { if (crop) { remember(); setCropState(null); } }
 
+  /**
+   * Applies a value still being typed before a press is handled. Pressing the canvas or the slider moves
+   * focus and starts an edit in one event, and that edit has to build on the typed value, not replace it.
+   */
+  function commitTyping(e: ReactPointerEvent<HTMLElement>) {
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement && !e.currentTarget.contains(field)) flushSync(() => field.blur());
+  }
   function pointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     if (!image || locked || gesture.current || !e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
     e.currentTarget.focus({ preventScroll: true }); e.preventDefault(); setGuides([]); flushPending();
@@ -798,7 +807,7 @@ export function HomePage() {
       <section aria-label="Canvas" className="relative flex min-h-[65dvh] min-w-0 flex-1 flex-col lg:min-h-0">
         <div ref={viewportRef} role="region" aria-label="Image" tabIndex={image ? 0 : -1} aria-busy={locked}
           className={cn('relative flex-1 touch-none overflow-hidden bg-canvas outline-none select-none', cursor)}
-          onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerLeave={() => setHover(null)}
+          onPointerDownCapture={commitTyping} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerLeave={() => setHover(null)}
           onPointerUp={() => pointerEnd()} onPointerCancel={() => pointerEnd(true)} onLostPointerCapture={() => pointerEnd(true)}>
           {image ? <div className={cn('checker absolute', !stageClip && 'outline outline-black/10')}
             style={{ left: view.x, top: view.y, width: image.width * zoom, height: image.height * zoom, clipPath: stageClip }}>
@@ -863,6 +872,7 @@ export function HomePage() {
         {tool !== 'crop' && showBlurPanel && <Panel title="Blur">
           <div className="flex items-center gap-2.5">
             <Slider aria-label="Blur radius" value={[blurValue]} min={1} max={50} step={1} disabled={!image || exporting}
+              onPointerDownCapture={commitTyping}
               onValueChange={([v]) => { pendingBefore.current ??= snapshot(); updateBlur(v); }}
               onValueCommit={() => flushPending()} />
             <NumberField aria-label="Blur radius in pixels" className="w-16 shrink-0" suffix="px" value={blurValue} disabled={!image || exporting}
