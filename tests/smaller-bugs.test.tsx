@@ -102,3 +102,17 @@ it('blurs the whole image again after that zone was reshaped (BLUR-15)', async (
   expect((await app.shown(3, 3))[0]).toBeGreaterThan(20);
   expect(app.names()).toEqual(['Whole image']);
 });
+
+it('leaves an outline empty when Auto is used on it and a fill together (BLUR-16)', async () => {
+  const app = await openApp(picture(400, 300, '#ffffff', [['#cc0000', 60, 60, 20, 20]]));
+  await app.draw('r', [40, 40, 60, 60]);
+  await app.click(app.byLabel('Add outline'));
+  await app.click(app.byLabel('Remove fill'));
+  await app.draw('f', [200, 40, 60, 60]);
+  await app.type(app.byLabel('Fill colour hex'), '00ff00'); await app.key('Enter');
+  await app.key('a', { ctrlKey: true });
+  await app.click(app.button('Auto'));
+  expect(await app.shown(230, 70)).toEqual(WHITE);
+  expect(await app.shown(70, 70)).toEqual([204, 0, 0, 255]);
+  expect(app.button('Auto').getAttribute('aria-pressed')).toBe('true');
+});

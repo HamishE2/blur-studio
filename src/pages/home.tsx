@@ -453,7 +453,7 @@ export function HomePage() {
     editSelected(z => z.shape === 'rect' ? { ...z, radius: v } : null);
     setShapeStyle(s => ({ ...s, radius: v }));
   }
-  function setAutoFill() { editSelected(z => takesFill(z) ? { ...z, auto: true } : null); }
+  function setAutoFill() { editSelected(z => takesFill(z) && z.fill ? { ...z, auto: true } : null); }
   function setGeometry(field: 'x' | 'y' | 'w' | 'h', value: number) {
     if (!image || !active) return;
     const z = { ...active, full: false }, v = Math.round(value);
@@ -937,7 +937,7 @@ export function HomePage() {
           {fillZone.fill && <div className="flex items-center gap-1.5">
             <ColorInput label="Fill colour" value={fillZone.fill} onLive={c => setColor('fill', c, true)} onCommit={c => setColor('fill', c)} onDone={flushPending} />
             {eyedropperButton('fill')}
-            <Button variant="ghost" size="sm" aria-pressed={fillTargets.every(z => z.auto)} tip="Match surrounding pixels" tipSide="bottom-end" onClick={setAutoFill}>Auto</Button>
+            <Button variant="ghost" size="sm" aria-pressed={fillTargets.every(z => z.auto || !z.fill)} tip="Match surrounding pixels" tipSide="bottom-end" onClick={setAutoFill}>Auto</Button>
           </div>}
         </Panel>}
 
