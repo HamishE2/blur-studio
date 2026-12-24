@@ -68,8 +68,8 @@ const roundZone = (z: Zone): Zone => {
 const sameGeometry = (a: Zone[], b: Zone[]) => a.length === b.length && a.every((z, i) =>
   z.id === b[i].id && z.x === b[i].x && z.y === b[i].y && z.w === b[i].w && z.h === b[i].h && z.sx === b[i].sx && z.sy === b[i].sy);
 const nextName = (zones: Zone[], label: string) => {
-  const re = new RegExp(`^${label} (\\d+)$`);
-  return `${label} ${Math.max(0, ...zones.map(z => Number(re.exec(z.name)?.[1])).filter(Number.isFinite)) + 1}`;
+  const used = zones.map(z => z.name).filter(name => name.startsWith(`${label} `)).map(name => name.slice(label.length + 1));
+  return `${label} ${Math.max(0, ...used.filter(rest => /^\d+$/.test(rest)).map(Number)) + 1}`;
 };
 /** Lifted areas keep their offset when resized, so the captured area grows with the zone. */
 /** With Shift held, a move follows only the axis it has travelled further along. */

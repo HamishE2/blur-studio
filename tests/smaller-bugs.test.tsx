@@ -27,3 +27,14 @@ describe('automatic fill on images with transparency (BLUR-7)', () => {
   });
   it('still matches real black', () => expect(sample(picture(100, 100, '#000000'), 40, 40, 20, 20)).toBe('#000000'));
 });
+
+it.each(['C++ code', 'a (b', '[x', 'cost $5?'])('duplicates a zone called %s (BLUR-10)', async name => {
+  const app = await openApp(blank());
+  await app.draw('f', [20, 20, 50, 50]);
+  await app.key('F2');
+  await app.type(app.byLabel('Zone name'), name);
+  await app.key('Enter');
+  await app.key('d', { ctrlKey: true });
+  await app.key('d', { ctrlKey: true });
+  expect(app.names()).toEqual([`${name} 2`, `${name} 1`, name]);
+});
