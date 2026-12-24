@@ -118,6 +118,8 @@ export function HomePage() {
   const [crop, setCropState] = useState<Rect | null>(null);
 
   const spaceHeld = useRef(false);
+  /** Focus last moved by a press (mouse, touch or pen) rather than with Tab. */
+  const pressedLast = useRef(false);
   const lastClick = useRef<OverlapClick | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -640,7 +642,8 @@ export function HomePage() {
   function onKey(e: KeyboardEvent) {
     if (shortcutsOpen || exportName !== null || e.defaultPrevented) return;
     const t = e.target instanceof HTMLElement ? e.target : null;
-    if (t?.closest('input, textarea, select, [contenteditable="true"], [role="slider"]')) return;
+    // The blur slider needs no exception: it marks the keys it uses as handled, so they stop above.
+    if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
     const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (e.key === 'Escape') {
       if (gesture.current) pointerEnd(true);
@@ -679,8 +682,9 @@ export function HomePage() {
     if (e.key === 'Enter' && tool === 'crop' && !t?.closest('button')) { e.preventDefault(); exitCrop(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteZones(); return; }
     if (e.code === 'Space') {
-      // Leave Space alone on keyboard-focused buttons so they still activate.
-      if (t?.closest('button, a') && t.matches(':focus-visible')) return;
+      // Leave Space alone on buttons reached with the keyboard so they still activate. A clicked button
+      // keeps focus too, and browsers show it as :focus-visible from the first key press, so that can't tell them apart.
+      if (t?.closest('button, a') && !pressedLast.current) return;
       e.preventDefault(); if (image) { spaceHeld.current = true; setSpacePan(true); } return;
     }
     const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -704,6 +708,10 @@ export function HomePage() {
       if (file) { e.preventDefault(); handlers.current?.open(file); }
     };
     const blockDrop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    const press = () => { pressedLast.current = true; };
+    const keyFirst = (e: KeyboardEvent) => { if (e.key === 'Tab') pressedLast.current = false; };
+    window.addEventListener('pointerdown', press, true);
+    window.addEventListener('keydown', keyFirst, true);
     window.addEventListener('keydown', keydown);
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', release);
@@ -712,6 +720,8 @@ export function HomePage() {
     window.addEventListener('drop', blockDrop);
     document.addEventListener('visibilitychange', visibility);
     return () => {
+      window.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('keydown', keyFirst, true);
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
       window.removeEventListener('blur', release);
@@ -1090,6 +1100,6 @@ function HexField({ label, value, onCommit }: { label: string; value: string; on
     <input aria-label={label} spellCheck={false} autoComplete="off" maxLength={7} value={draft}
       className="w-full min-w-0 bg-transparent font-mono text-xs uppercase outline-none"
       onChange={e => setDraft(e.target.value)} onFocus={e => e.target.select()} onBlur={commit}
-      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') setDraft(value.slice(1)); }} />
+      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') setDraft(value.slice(1)); }} />
   </label>;
 }

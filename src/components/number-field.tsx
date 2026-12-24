@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-/** Text field that edits a number as a draft and commits on Enter or blur. Arrow keys step by 1, Shift by 10. */
+/** Text field that edits a number as a draft and commits when it loses focus. Enter leaves the field. Arrow keys step by 1, Shift by 10. */
 export function NumberField({ label, value, onCommit, disabled, suffix, className, 'aria-label': ariaLabel }: {
   label?: ReactNode; value: number; onCommit: (value: number) => void; disabled?: boolean;
   suffix?: string; className?: string; 'aria-label': string;
@@ -13,7 +13,7 @@ export function NumberField({ label, value, onCommit, disabled, suffix, classNam
     if (n !== null && n !== value) onCommit(n);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') { e.preventDefault(); commit(); }
+    if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } // leaving the field commits, and gives the shortcuts back
     else if (e.key === 'Escape') { e.preventDefault(); setDraft(null); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
