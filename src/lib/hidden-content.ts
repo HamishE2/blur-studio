@@ -112,7 +112,8 @@ function scene(list: Zone[], image: Size, runs: Runs, solid: number, crop: Rect 
       }
       return pieces;
     }
-    if (z.fill) return change(pieces, at(outer));
+    // A box that its own outline fills to the middle is as solid as a fill.
+    if (z.fill || !z.inside) return change(pieces, at(outer));
     if (!z.outline || !pixels) return pieces;
     for (const span of underOutline(z, z.x + shift, z.y + down, pixels).get(row + down) ?? []) pieces = change(pieces, span);
     return pieces;

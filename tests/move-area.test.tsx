@@ -288,6 +288,21 @@ describe('the warning for content hidden in other ways', () => {
     await app.draw('m', [80, 80, 80, 60]);
     expect(app.warning()).not.toBeNull();
   });
+  it.each(['Rectangle', 'Ellipse'])('comes for a photo under a box that its own outline fills, shape %s', async shape => {
+    // Soft colours that run on into view on every side, so nothing under the box stands out by itself.
+    const photo = picture(400, 300, null), ctx = photo.getContext('2d'), sky = ctx.createLinearGradient(0, 0, 400, 300);
+    sky.addColorStop(0, '#203050'); sky.addColorStop(.5, '#c08060'); sky.addColorStop(1, '#204030');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, 400, 300);
+    const app = await openApp(photo);
+    await app.key('G', { shiftKey: true });
+    await outlined(app, [150, 100, 100, 60], '30');
+    if (shape === 'Ellipse') await app.click(app.get('aside [aria-label="Ellipse"]'));
+    expect(await app.shown(200, 130)).toEqual([0, 204, 136, 255]); // solid to the middle
+    await app.draw('m', [140, 90, 120, 80]);
+    expect(app.warning()).not.toBeNull();
+    await answer(app, 'Cancel');
+    expect(await app.shown(200, 130)).toEqual([0, 204, 136, 255]);
+  });
   it.each([3, 5, 7])('comes for a %s px outline that covers small text', async width => {
     const app = await openApp(writing(100, 100, width, 3));
     await app.key('G', { shiftKey: true });
