@@ -25,6 +25,14 @@ describe('automatic fill on images with transparency (BLUR-7)', () => {
     const source = picture(100, 100, null, [['#3366cc', 0, 0, 45, 100], ['#cc0000', 40, 40, 20, 20]]);
     expect(sample(source, 40, 40, 20, 20)).toBe('#3366cc');
   });
+  it.each<[string, string, [number, number, number, number]]>([
+    ['one almost invisible dark pixel', 'rgba(0,0,0,0.03)', [39, 50, 1, 1]],
+    ['one solid dark pixel', '#000000', [39, 50, 1, 1]],
+    ['a faint shadow all round', 'rgba(0,0,0,0.03)', [30, 30, 40, 40]],
+  ])('is close to white, not black, beside %s', (_, color, box) => {
+    const picked = sample(picture(100, 100, null, [[color, ...box]]), 40, 40, 20, 20);
+    expect(parseInt(picked.slice(1, 3), 16), picked).toBeGreaterThanOrEqual(245);
+  });
   it('still matches real black', () => expect(sample(picture(100, 100, '#000000'), 40, 40, 20, 20)).toBe('#000000'));
 });
 
