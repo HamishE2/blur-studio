@@ -73,13 +73,18 @@ const nextName = (zones: Zone[], label: string) => {
   const used = zones.map(z => z.name).filter(name => name.startsWith(`${label} `)).map(name => name.slice(label.length + 1));
   return `${label} ${Math.max(0, ...used.filter(rest => /^\d+$/.test(rest)).map(Number)) + 1}`;
 };
-/** Lifted areas keep their offset when resized, so the captured area grows with the zone. */
 /** With Shift held, a move follows only the axis it has travelled further along. */
 const axisLock = (shift: boolean, dx: number, dy: number): 'x' | 'y' | null => !shift ? null : Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-const keepLiftOffset =(original: Zone, next: Zone, image: { width: number; height: number }): Zone => original.kind !== 'lift' ? next : {
-  ...next,
-  sx: clamp(original.sx + next.x - original.x, 0, image.width - next.w),
-  sy: clamp(original.sy + next.y - original.y, 0, image.height - next.h),
+/**
+ * Lifted areas keep their offset when resized, so the captured area grows with the zone. It can grow
+ * no further than the edge of the original image, because there is nothing past it to show.
+ */
+const keepLiftOffset = (original: Zone, next: Zone, image: { width: number; height: number }): Zone => {
+  if (original.kind !== 'lift') return next;
+  const dx = original.sx - original.x, dy = original.sy - original.y;
+  const x = Math.max(next.x, -dx), y = Math.max(next.y, -dy);
+  const w = Math.min(next.x + next.w, image.width - dx) - x, h = Math.min(next.y + next.h, image.height - dy) - y;
+  return { ...next, x, y, w, h, sx: x + dx, sy: y + dy };
 };
 const takesFill = (z: Zone) => z.kind === 'shape' || z.kind === 'lift';
 

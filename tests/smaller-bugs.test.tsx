@@ -52,3 +52,41 @@ it('keeps the last movement of a fast crop (BLUR-9)', async () => {
   const image = await app.exported();
   expect([image.width, image.height]).toEqual([200, 150]);
 });
+
+describe('making a moved area wider or taller (BLUR-14)', () => {
+  // Every column has its own colour, so any slide of the content shows.
+  const columns = () => picture(400, 300, null, Array.from({ length: 400 }, (_, x): [string, number, number, number, number] => [`rgb(${x % 256},${x >> 8},9)`, x, 0, 1, 300]));
+  const at = (x: number) => [x % 256, x >> 8, 9, 255];
+  const moved = async () => {
+    const app = await openApp(columns());
+    await app.key('G', { shiftKey: true }); // no snapping
+    await app.draw('m', [350, 100, 40, 40]);
+    await app.drag([370, 120], [120, 120]);
+    expect(app.size()).toEqual([100, 100, 40, 40]);
+    return app;
+  };
+  it('keeps showing the same content, and stops at the edge of the image, for a typed size', async () => {
+    const app = await moved();
+    await app.type(app.byLabel('Width'), '200'); await app.key('Enter');
+    expect(app.size()).toEqual([100, 100, 50, 40]); // the image ends 50 px from where the area starts
+    expect(await app.shown(100, 120)).toEqual(at(350));
+    expect(await app.shown(149, 120)).toEqual(at(399));
+    await app.type(app.byLabel('Height'), '290'); await app.key('Enter');
+    expect(app.size()).toEqual([100, 100, 50, 200]);
+  });
+  it('does the same for a dragged handle', async () => {
+    const app = await moved();
+    await app.drag([140, 120], [300, 120], { target: app.get('[data-resize="e"]') });
+    expect(app.size()).toEqual([100, 100, 50, 40]);
+    expect(await app.shown(100, 120)).toEqual(at(350));
+  });
+  it('and for the left side, where the opposite edge stays put', async () => {
+    const app = await openApp(columns());
+    await app.key('G', { shiftKey: true });
+    await app.draw('m', [10, 100, 40, 40]);
+    await app.drag([30, 120], [230, 120]);
+    await app.drag([210, 120], [100, 120], { target: app.get('[data-resize="w"]') });
+    expect(app.size()).toEqual([200, 100, 50, 40]);
+    expect(await app.shown(249, 120)).toEqual(at(49));
+  });
+});
