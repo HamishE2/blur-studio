@@ -22,6 +22,8 @@ export function pixelColor(p: Pixels, x: number, y: number): string {
 /**
  * Colour of the ring of pixels just outside a rectangle. Flat backgrounds (UI screenshots)
  * return their exact colour; mixed surroundings fall back to the per-channel median.
+ * Sides that lie on the edge of the image have nothing outside them, so they're left out.
+ * A rectangle covering the whole image has only its own outermost pixels to go by.
  */
 export function edgeColor(p: Pixels, rect: Rect): string {
   const x0 = Math.round(rect.x) - 1, y0 = Math.round(rect.y) - 1;
@@ -29,7 +31,9 @@ export function edgeColor(p: Pixels, rect: Rect): string {
   const step = Math.max(1, Math.floor((2 * (x1 - x0 + y1 - y0)) / 4000));
   const counts = new Map<number, number>();
   const rs: number[] = [], gs: number[] = [], bs: number[] = [];
+  const whole = x0 < 0 && y0 < 0 && x1 >= p.width && y1 >= p.height;
   const add = (x: number, y: number) => {
+    if (!whole && (x < 0 || y < 0 || x >= p.width || y >= p.height)) return;
     const i = (clamp(y, 0, p.height - 1) * p.width + clamp(x, 0, p.width - 1)) * 4;
     const r = p.data[i], g = p.data[i + 1], b = p.data[i + 2], key = (r << 16) | (g << 8) | b;
     counts.set(key, (counts.get(key) ?? 0) + 1);
