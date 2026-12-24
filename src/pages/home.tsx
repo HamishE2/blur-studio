@@ -145,6 +145,7 @@ export function HomePage() {
   const loadGeneration = useRef(0);
   const autoFit = useRef(true);
   const pixels = useRef<{ url: string; data: Pixels } | null>(null);
+  const shownPixels = useRef<{ zones: Zone[]; data: Pixels } | null>(null);
   const toolBeforeEyedropper = useRef<Tool>('select');
   const toolBeforeCrop = useRef<Tool>('select');
   const errorId = useRef(0);
@@ -194,7 +195,7 @@ export function HomePage() {
     setPast(h => [...h, snapshot()]); setFuture(f => f.slice(0, -1)); restore(s); announce('Redo');
   };
 
-  // Colour sampling reads the original image, so automatic fills never sample other zones.
+  // Automatic fills read the original image, so they never sample other zones.
   const getPixels = () => {
     if (!image) return null;
     if (pixels.current?.url !== image.url) {
@@ -203,6 +204,16 @@ export function HomePage() {
       pixels.current = { url: image.url, data };
     }
     return pixels.current.data;
+  };
+  /** The picture as it is on screen, for the eyedropper. It never gives the original of something hidden. */
+  const getShownPixels = () => {
+    const canvas = outputRef.current; if (!image || !canvas) return null;
+    if (shownPixels.current?.zones !== zones) {
+      // Draw first: the canvas can be a frame behind, and may not have the latest cover yet.
+      const data = renderZones(canvas, image, zones) ? null : readPixels(canvas, image.width, image.height);
+      shownPixels.current = data && { zones, data };
+    }
+    return shownPixels.current?.data ?? null;
   };
   const autoColor = (p: Pixels, z: Zone) => edgeColor(p, z.kind === 'lift' ? { x: z.sx, y: z.sy, w: z.w, h: z.h } : z);
   const resample = (list: Zone[]) => {
@@ -292,7 +303,7 @@ export function HomePage() {
       if (width * height > MAX_PIXELS || Math.max(width, height) > MAX_SIDE) {
         URL.revokeObjectURL(url); showError(`${width} × ${height} is too large. Limit: 12 MP, 6000 px per side.`); return;
       }
-      gesture.current = null; lastClick.current = null; pendingBefore.current = null; spaceHeld.current = false; pixels.current = null;
+      gesture.current = null; lastClick.current = null; pendingBefore.current = null; spaceHeld.current = false; pixels.current = null; shownPixels.current = null;
       setImage({ url, element, name: file.name || 'pasted-image.png', width, height });
       lastExportName.current = null;
       setZones([]); setSelected([]); setPast([]); setFuture([]); setPreview(null); setGuides([]);
@@ -580,7 +591,7 @@ export function HomePage() {
       cropDown(base, p, resizeHandles.find(h => h.id === cropHandleName)?.id);
       if (!gesture.current) return;
     } else if (tool === 'eyedropper') {
-      const data = getPixels();
+      const data = getShownPixels();
       if (data && inFrame(p)) { setColor(pickTarget, pixelColor(data, p.x, p.y)); exitEyedropper(); }
       return;
     } else if (handle && active) {
@@ -613,7 +624,7 @@ export function HomePage() {
     if (!image) return;
     if (!g) {
       if (tool !== 'eyedropper' || previewMode) return;
-      const p = position(e), data = inFrame(p) ? getPixels() : null, rect = e.currentTarget.getBoundingClientRect();
+      const p = position(e), data = inFrame(p) ? getShownPixels() : null, rect = e.currentTarget.getBoundingClientRect();
       setHover(data ? { x: e.clientX - rect.left, y: e.clientY - rect.top, color: pixelColor(data, p.x, p.y) } : null);
       return;
     }

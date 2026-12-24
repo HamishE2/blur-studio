@@ -2,7 +2,7 @@ import type { Rect } from '@/lib/alignment-guides';
 
 export type Pixels = { data: Uint8ClampedArray; width: number; height: number };
 
-export function readPixels(element: HTMLImageElement, width: number, height: number): Pixels | null {
+export function readPixels(element: HTMLImageElement | HTMLCanvasElement, width: number, height: number): Pixels | null {
   const canvas = document.createElement('canvas');
   canvas.width = width; canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -14,9 +14,11 @@ export function readPixels(element: HTMLImageElement, width: number, height: num
 const toHex = (r: number, g: number, b: number) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
+/** The colour of one pixel as it looks on white, so see-through parts aren't black. */
 export function pixelColor(p: Pixels, x: number, y: number): string {
   const i = (clamp(Math.floor(y), 0, p.height - 1) * p.width + clamp(Math.floor(x), 0, p.width - 1)) * 4;
-  return toHex(p.data[i], p.data[i + 1], p.data[i + 2]);
+  const a = p.data[i + 3] / 255, onWhite = (v: number) => Math.round(v * a + 255 * (1 - a));
+  return toHex(onWhite(p.data[i]), onWhite(p.data[i + 1]), onWhite(p.data[i + 2]));
 }
 
 /**
