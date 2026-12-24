@@ -116,3 +116,18 @@ it('leaves an outline empty when Auto is used on it and a fill together (BLUR-16
   expect(await app.shown(70, 70)).toEqual([204, 0, 0, 255]);
   expect(app.button('Auto').getAttribute('aria-pressed')).toBe('true');
 });
+
+it.each(['b', 'f', 'm', 'r'])('adds a zone inside the crop with the plus button, tool %s (BLUR-18)', async tool => {
+  const app = await openApp(blank());
+  await app.key('c');
+  await app.drag([300, 200], [390, 290]);
+  await app.key('Enter');
+  for (let i = 0; i < 7; i++) {
+    await app.key('Escape');
+    await app.key(tool);
+    await app.click(document.querySelector<HTMLElement>('button[aria-label^="Add "].size-6')!);
+    const [x, y, w, h] = app.size();
+    expect(x).toBeGreaterThanOrEqual(300); expect(y).toBeGreaterThanOrEqual(200);
+    expect(x + w).toBeLessThanOrEqual(390); expect(y + h).toBeLessThanOrEqual(290);
+  }
+});

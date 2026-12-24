@@ -369,10 +369,12 @@ export function HomePage() {
       if (existing) { commit(zones.map(z => z.id === existing.id ? { ...z, x: 0, y: 0, w: image.width, h: image.height, shape: 'rect', radius: 0 } : z)); setSelected([existing.id]); return; }
     }
     if (zones.length >= MAX_ZONES) { showError(`Limit of ${MAX_ZONES} zones reached.`); return; }
-    const w = full ? image.width : Math.max(1, Math.round(image.width / 3)), h = full ? image.height : Math.max(1, Math.round(image.height / 3));
+    // New zones go in the middle of what is kept, so they can be seen.
+    const area = full || !cropRect ? { x: 0, y: 0, w: image.width, h: image.height } : cropRect;
+    const w = full ? area.w : Math.max(1, Math.round(area.w / 3)), h = full ? area.h : Math.max(1, Math.round(area.h / 3));
     const offset = (zones.filter(z => !z.full).length % 6) * Math.round(Math.min(w, h) * 0.08);
-    const x = full ? 0 : clamp(Math.round((image.width - w) / 2) + offset, 0, image.width - w);
-    const y = full ? 0 : clamp(Math.round((image.height - h) / 2) + offset, 0, image.height - h);
+    const x = full ? 0 : area.x + clamp(Math.round((area.w - w) / 2) + offset, 0, area.w - w);
+    const y = full ? 0 : area.y + clamp(Math.round((area.h - h) / 2) + offset, 0, area.h - h);
     const z = { ...makeZone(kind, { x, y, w, h }, zones), ...(full ? { full: true, name: 'Whole image' } : {}) };
     commit([...zones, z], undefined, [z.id]);
   }
