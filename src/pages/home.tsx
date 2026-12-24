@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 import { snapRect, type AlignmentGuide, type Rect } from '@/lib/alignment-guides';
 import { resizeHandles, resizeZone, overlapClick, type ResizeHandle, type OverlapClick } from '@/lib/zone-geometry';
 import { revealsHidden } from '@/lib/hidden-content';
-import { edgeColor, normalizeHex, pixelColor, readPixels, type Pixels } from '@/lib/sample';
+import { edgeColor, hasTransparency, normalizeHex, pixelColor, readPixels, type Pixels } from '@/lib/sample';
 
 type DrawTool = 'blur' | 'fill' | 'rect' | 'ellipse' | 'lift';
 type Tool = 'select' | 'crop' | DrawTool | 'eyedropper' | 'pan';
@@ -144,7 +144,7 @@ export function HomePage() {
   const pendingBefore = useRef<Snapshot | null>(null);
   const loadGeneration = useRef(0);
   const autoFit = useRef(true);
-  const pixels = useRef<{ url: string; data: Pixels } | null>(null);
+  const pixels = useRef<{ url: string; data: Pixels; seeThrough?: boolean } | null>(null);
   const shownPixels = useRef<{ zones: Zone[]; data: Pixels } | null>(null);
   const toolBeforeEyedropper = useRef<Tool>('select');
   const toolBeforeCrop = useRef<Tool>('select');
@@ -221,19 +221,27 @@ export function HomePage() {
     const p = getPixels(); if (!p) return list;
     return list.map(z => takesFill(z) && z.auto ? { ...z, fill: autoColor(p, z) } : z);
   };
+  /** Whether an edit would make a moved area bring back something hidden. */
+  const bringsBack = (before: Zone[], next: Zone[]) => {
+    if (!image || ![...before, ...next].some(z => z.kind === 'lift')) return false;
+    const data = getPixels();
+    if (data && pixels.current) pixels.current.seeThrough ??= hasTransparency(data);
+    return revealsHidden(before, next, image, pixels.current?.seeThrough ? data : null);
+  };
   const apply = (next: Zone[], before: Snapshot, select?: string[]) => {
     const list = resample(next);
     // An edit that changes nothing isn't a step, and leaves Redo alone.
     if (!sameZones(before.zones, list)) remember(before);
     setZones(list); if (select) setSelected(select);
   };
-  /** Records an edit, and selects `select` with it. Asks first when a moved area would show content that is hidden now. */
-  const commit = (next: Zone[], before = snapshot(), select?: string[]) => {
-    if (!image || !revealsHidden(before.zones, next, image)) { apply(next, before, select); return; }
+  /** Records an edit, and selects `select` with it. Asks first, and returns false, when a moved area would bring back content that is hidden now. */
+  const commit = (next: Zone[], before = snapshot(), select?: string[]): boolean => {
+    if (!bringsBack(before.zones, next)) { apply(next, before, select); return true; }
     setZones(before.zones); setReveal({ next, before, select });
+    return false;
   };
   /** Shows a drag in progress. The picture itself waits while the drag would show hidden content. */
-  const showDrag = (g: Gesture) => { setZones(g.latest); setHeld(image && revealsHidden(g.before.zones, g.latest, image) ? g.before.zones : null); };
+  const showDrag = (g: Gesture) => { setZones(g.latest); setHeld(bringsBack(g.before.zones, g.latest) ? g.before.zones : null); };
   const editSelected = (fn: (z: Zone) => Zone | null) => commit(zones.map(z => selected.includes(z.id) ? fn(z) ?? z : z));
 
   const setTool = (next: Tool, target?: PickTarget) => {
@@ -398,8 +406,8 @@ export function HomePage() {
   }
   function deleteZones(ids = selected) {
     if (!ids.length) return;
-    commit(zones.filter(z => !ids.includes(z.id))); setSelected(selected.filter(id => !ids.includes(id)));
-    announce(ids.length === 1 ? 'Zone deleted' : `${ids.length} zones deleted`);
+    const deleted = commit(zones.filter(z => !ids.includes(z.id)), undefined, selected.filter(id => !ids.includes(id)));
+    if (deleted) announce(ids.length === 1 ? 'Zone deleted' : `${ids.length} zones deleted`);
   }
   function duplicate() {
     if (!image || !selectedZones.length) return;
@@ -1077,7 +1085,7 @@ export function HomePage() {
     <Dialog open={reveal !== null} onOpenChange={open => { if (!open) setReveal(null); }}>
       <DialogContent aria-describedby="reveal-text" className="max-w-sm p-5">
         <DialogTitle className="mb-4 text-sm font-semibold">Show hidden content?</DialogTitle>
-        <p id="reveal-text">Moved areas always use the original image. This one includes something you’ve hidden, so it will be visible again here and in the export.</p>
+        <p id="reveal-text">Moved areas always use the original image, so this change brings back something you’ve hidden. It will be visible again here and in the export.</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" onClick={() => setReveal(null)}>Cancel</Button>
           <Button onClick={() => { if (reveal) apply(reveal.next, reveal.before, reveal.select); setReveal(null); }}>Show it</Button>

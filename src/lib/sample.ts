@@ -11,6 +11,11 @@ export function readPixels(element: HTMLImageElement | HTMLCanvasElement, width:
   return { data: ctx.getImageData(0, 0, width, height).data, width, height };
 }
 
+export function hasTransparency(p: Pixels): boolean {
+  for (let i = 3; i < p.data.length; i += 4) if (p.data[i] < 255) return true;
+  return false;
+}
+
 const toHex = (r: number, g: number, b: number) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 

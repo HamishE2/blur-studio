@@ -104,7 +104,10 @@ export function renderZones(output: HTMLCanvasElement, image: LocalImage, zones:
       ctx.save(); shapePath(ctx, zone, x, y, w, h); ctx.clip();
       // Remove the sharp pixels first. Where the image is see-through the blurred copy is too,
       // so anything left underneath would still be readable.
+      // Along a curved edge both steps cover each pixel in part, so they're added together: drawing the
+      // copy over what is left there would leave the edge see-through.
       ctx.clearRect(x, y, w, h);
+      ctx.globalCompositeOperation = 'lighter';
       ctx.drawImage(blurred, pad, pad, w, h, x, y, w, h);
       ctx.restore();
     }

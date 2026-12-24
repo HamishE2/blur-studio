@@ -211,3 +211,121 @@ describe('the warning', () => {
     expect(app.names()).toEqual(['Fill 1']);
   });
 });
+
+describe('the warning for content hidden in other ways', () => {
+  /** Moves the hidden thing down and covers it there, leaving the moved area selected. */
+  const movedAndCovered = async () => {
+    const app = await open();
+    await app.draw('m', [90, 90, 60, 40]);
+    await app.drag([120, 110], [120, 210]);
+    await app.draw('f', [80, 180, 80, 60]);
+    await app.click(app.zone('Moved area 1'));
+    expect(await leaked(app)).toBe(0);
+    return app;
+  };
+  it('comes when a covered moved area gets smaller, which puts the rest back where it was', async () => {
+    const app = await movedAndCovered();
+    await app.type(app.byLabel('Width'), '10'); await app.key('Enter');
+    expect(app.warning()).not.toBeNull();
+    await answer(app, 'Cancel');
+    expect(app.size()).toEqual([90, 190, 60, 40]);
+    await app.drag([150, 210], [100, 210], { target: app.get('[data-resize="e"]'), onMove: async () => { expect(await app.shown(120, 110)).toEqual(WHITE); } });
+    expect(app.warning()).not.toBeNull();
+    await answer(app, 'Cancel');
+    expect(await leaked(app)).toBe(0);
+  });
+  it('comes when a covered moved area is deleted, and keeps it selected on Cancel', async () => {
+    const app = await movedAndCovered();
+    await app.key('Delete');
+    expect(app.warning()).not.toBeNull();
+    await answer(app, 'Cancel');
+    expect(app.names()).toEqual(['Fill 1', 'Moved area 1']);
+    expect(app.size()).toEqual([90, 190, 60, 40]);
+    await app.key('Delete');
+    await answer(app, 'Show it');
+    expect(app.names()).toEqual(['Fill 1']);
+    expect(await app.shown(120, 110)).toEqual(SECRET);
+  });
+  it('stays away when the area is in view, or its cover is deleted with it', async () => {
+    const app = await open();
+    await app.draw('m', [90, 90, 60, 40]);
+    await app.drag([120, 110], [120, 210]);
+    await app.type(app.byLabel('Width'), '10'); await app.key('Enter');
+    expect(app.warning()).toBeNull();
+    await app.key('Delete');
+    expect(app.warning()).toBeNull();
+    await close();
+    const both = await movedAndCovered();
+    await both.key('a', { ctrlKey: true });
+    await both.key('Delete');
+    expect(both.warning()).toBeNull();
+    expect(both.names()).toEqual([]);
+  });
+
+  const outlined = async (app: App, box: Box, width: string) => {
+    await app.draw('r', box);
+    await app.click(app.byLabel('Add outline'));
+    await app.click(app.byLabel('Remove fill'));
+    await app.type(app.byLabel('Outline width'), width); await app.key('Enter');
+  };
+  it('comes for an outline wide enough to hide something', async () => {
+    const app = await open();
+    await outlined(app, COVER, '40');
+    expect(await leaked(app)).toBe(0);
+    await app.draw('m', [80, 80, 80, 60]);
+    expect(app.warning()).not.toBeNull();
+  });
+  it('knows where a wide outline is open in the middle', async () => {
+    const app = await open();
+    await outlined(app, [70, 70, 100, 80], '20'); // around it, 10 px clear of it
+    await app.draw('m', [95, 95, 50, 30]);
+    expect(app.warning()).toBeNull();
+    await app.draw('m', [60, 90, 20, 30]);
+    expect(app.warning()).not.toBeNull();
+  });
+  it('comes under a light blur, which hides nothing', async () => {
+    const app = await open();
+    await app.draw('m', [90, 130, 60, 40]);
+    await app.drag([120, 150], [120, 220]);
+    await app.draw('f', COVER);
+    await app.key('Escape'); await app.key('b');
+    await app.click(app.button('Blur whole image'));
+    await app.type(app.byLabel('Blur radius in pixels'), '1'); await app.key('Enter');
+    expect(await leaked(app)).toBe(0);
+    await app.key('v');
+    await app.click(app.zone('Moved area 1'));
+    await app.drag([120, 200], [120, 165], { target: app.get('[data-resize="n"]') });
+    expect(app.warning()).not.toBeNull();
+    await answer(app, 'Cancel');
+    expect(await leaked(app)).toBe(0);
+  });
+  it('comes when a move makes something less blurred, not when it stays as blurred', async () => {
+    const app = await open();
+    await app.draw('m', [95, 95, 50, 30]);
+    await app.key('Escape'); await app.key('b');
+    await app.click(app.button('Blur whole image'));
+    await app.type(app.byLabel('Blur radius in pixels'), '30'); await app.key('Enter');
+    await app.click(app.zone('Moved area 1'));
+    await app.type(app.byLabel('Y'), '200'); await app.key('Enter');
+    expect(app.warning()).toBeNull();
+    await app.click(app.byLabel('Bring to front'));
+    expect(app.warning()).not.toBeNull();
+  });
+  it('comes when something covered goes under a see-through moved area', async () => {
+    const app = await openApp(picture(400, 300, null, [['#cc0000', 100, 100, 40, 20]]));
+    await app.draw('m', [95, 95, 50, 30]);
+    await app.draw('f', COVER);
+    await app.draw('m', [250, 200, 80, 60]);
+    await app.click(app.zone('Moved area 1')); // a drawing tool drags the selected zone
+    await app.drag([120, 110], [290, 230], { onMove: async () => { expect((await app.shown(290, 230))[0]).not.toBe(204); } });
+    expect(app.warning()).not.toBeNull();
+    await answer(app, 'Cancel');
+    expect(await leaked(app)).toBe(0);
+  });
+  it('stays away on a see-through image when nothing was under the cover', async () => {
+    const app = await openApp(picture(400, 300, null, [['#cc0000', 100, 100, 40, 20]]));
+    await app.draw('f', [250, 200, 60, 40]);
+    await app.draw('m', [240, 190, 80, 60]);
+    expect(app.warning()).toBeNull();
+  });
+});
