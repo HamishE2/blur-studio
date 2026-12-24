@@ -18,11 +18,14 @@ type PickTarget = 'fill' | 'stroke';
 type View = { zoom: number; x: number; y: number };
 /** `crop` is null when the whole image is kept. */
 type Snapshot = { zones: Zone[]; selected: string[]; intensity: number; crop: Rect | null };
-type ShapeStyle = { fill: string | null; stroke: string | null; strokeWidth: number; radius: number };
+/** `empty`: the fill was last taken off, so the next box starts without one if it has an outline to show it by. */
+type ShapeStyle = { fill: string | null; empty: boolean; stroke: string | null; strokeWidth: number; radius: number };
 type Gesture = {
   type: 'create' | 'move' | 'resize' | 'pan' | 'crop-create' | 'crop-move' | 'crop-resize'; tool?: DrawTool;
   x: number; y: number; before: Snapshot; original?: Zone; handle?: ResizeHandle; cropStart?: Rect;
   view: View; client: { x: number; y: number }; latest: Zone[]; preview: Zone | null;
+  /** The crop as last dragged. The screen may not have caught up with it when the button comes up. */
+  crop?: Rect;
 };
 
 const MAX_ZONES = 60, MAX_BYTES = 25 * 1024 * 1024, MAX_PIXELS = 12_000_000, MAX_SIDE = 6000;
@@ -65,19 +68,25 @@ const roundZone = (z: Zone): Zone => {
   const x = Math.round(z.x), y = Math.round(z.y);
   return { ...z, x, y, w: Math.max(1, Math.round(z.x + z.w) - x), h: Math.max(1, Math.round(z.y + z.h) - y), sx: Math.round(z.sx), sy: Math.round(z.sy) };
 };
+const sameZones = (a: Zone[], b: Zone[]) => a.length === b.length && a.every((z, i) => z === b[i] || (Object.keys({ ...z, ...b[i] }) as (keyof Zone)[]).every(k => z[k] === b[i][k]));
 const sameGeometry = (a: Zone[], b: Zone[]) => a.length === b.length && a.every((z, i) =>
   z.id === b[i].id && z.x === b[i].x && z.y === b[i].y && z.w === b[i].w && z.h === b[i].h && z.sx === b[i].sx && z.sy === b[i].sy);
 const nextName = (zones: Zone[], label: string) => {
-  const re = new RegExp(`^${label} (\\d+)$`);
-  return `${label} ${Math.max(0, ...zones.map(z => Number(re.exec(z.name)?.[1])).filter(Number.isFinite)) + 1}`;
+  const used = zones.map(z => z.name).filter(name => name.startsWith(`${label} `)).map(name => name.slice(label.length + 1));
+  return `${label} ${Math.max(0, ...used.filter(rest => /^\d+$/.test(rest)).map(Number)) + 1}`;
 };
-/** Lifted areas keep their offset when resized, so the captured area grows with the zone. */
 /** With Shift held, a move follows only the axis it has travelled further along. */
 const axisLock = (shift: boolean, dx: number, dy: number): 'x' | 'y' | null => !shift ? null : Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-const keepLiftOffset =(original: Zone, next: Zone, image: { width: number; height: number }): Zone => original.kind !== 'lift' ? next : {
-  ...next,
-  sx: clamp(original.sx + next.x - original.x, 0, image.width - next.w),
-  sy: clamp(original.sy + next.y - original.y, 0, image.height - next.h),
+/**
+ * Lifted areas keep their offset when resized, so the captured area grows with the zone. It can grow
+ * no further than the edge of the original image, because there is nothing past it to show.
+ */
+const keepLiftOffset = (original: Zone, next: Zone, image: { width: number; height: number }): Zone => {
+  if (original.kind !== 'lift') return next;
+  const dx = original.sx - original.x, dy = original.sy - original.y;
+  const x = Math.max(next.x, -dx), y = Math.max(next.y, -dy);
+  const w = Math.min(next.x + next.w, image.width - dx) - x, h = Math.min(next.y + next.h, image.height - dy) - y;
+  return { ...next, x, y, w, h, sx: x + dx, sy: y + dy };
 };
 const takesFill = (z: Zone) => z.kind === 'shape' || z.kind === 'lift';
 
@@ -90,7 +99,7 @@ export function HomePage() {
   const [tool, setToolState] = useState<Tool>('blur');
   const [pickTarget, setPickTarget] = useState<PickTarget>('fill');
   const [intensity, setIntensity] = useState(12);
-  const [shapeStyle, setShapeStyle] = useState<ShapeStyle>({ fill: '#d9d9d9', stroke: null, strokeWidth: 2, radius: 0 });
+  const [shapeStyle, setShapeStyle] = useState<ShapeStyle>({ fill: '#d9d9d9', empty: false, stroke: null, strokeWidth: 2, radius: 0 });
   const [view, setView] = useState<View>({ zoom: 1, x: 0, y: 0 });
   const [preview, setPreview] = useState<Zone | null>(null);
   const [smartGuides, setSmartGuides] = useState(true);
@@ -138,6 +147,7 @@ export function HomePage() {
   const loadGeneration = useRef(0);
   const autoFit = useRef(true);
   const pixels = useRef<{ url: string; data: Pixels; seeThrough?: boolean } | null>(null);
+  const shownPixels = useRef<{ zones: Zone[]; data: Pixels } | null>(null);
   const toolBeforeEyedropper = useRef<Tool>('select');
   const toolBeforeCrop = useRef<Tool>('select');
   const errorId = useRef(0);
@@ -187,7 +197,7 @@ export function HomePage() {
     setPast(h => [...h, snapshot()]); setFuture(f => f.slice(0, -1)); restore(s); announce('Redo');
   };
 
-  // Colour sampling reads the original image, so automatic fills never sample other zones.
+  // Automatic fills read the original image, so they never sample other zones.
   const getPixels = () => {
     if (!image) return null;
     if (pixels.current?.url !== image.url) {
@@ -196,6 +206,16 @@ export function HomePage() {
       pixels.current = { url: image.url, data };
     }
     return pixels.current.data;
+  };
+  /** The picture as it is on screen, for the eyedropper. It never gives the original of something hidden. */
+  const getShownPixels = () => {
+    const canvas = outputRef.current; if (!image || !canvas) return null;
+    if (shownPixels.current?.zones !== zones) {
+      // Draw first: the canvas can be a frame behind, and may not have the latest cover yet.
+      const data = renderZones(canvas, image, zones) ? null : readPixels(canvas, image.width, image.height);
+      shownPixels.current = data && { zones, data };
+    }
+    return shownPixels.current?.data ?? null;
   };
   const autoColor = (p: Pixels, z: Zone) => edgeColor(p, z.kind === 'lift' ? { x: z.sx, y: z.sy, w: z.w, h: z.h } : z);
   const resample = (list: Zone[]) => {
@@ -210,7 +230,12 @@ export function HomePage() {
     if (data && pixels.current) pixels.current.seeThrough ??= hasTransparency(data);
     return bringsBack(before.zones, next, image, data, !!pixels.current?.seeThrough, before.crop);
   };
-  const apply = (next: Zone[], before: Snapshot, select?: string[]) => { remember(before); setZones(resample(next)); if (select) setSelected(select); };
+  const apply = (next: Zone[], before: Snapshot, select?: string[]) => {
+    const list = resample(next);
+    // An edit that changes nothing isn't a step, and leaves Redo alone.
+    if (!sameZones(before.zones, list)) remember(before);
+    setZones(list); if (select) setSelected(select);
+  };
   /** Records an edit, and selects `select` with it. Asks first, and returns false, when a moved area would bring back content that is hidden or cropped out now. */
   const commit = (next: Zone[], before = snapshot(), select?: string[]): boolean => {
     const what = broughtBack(before, next);
@@ -289,7 +314,7 @@ export function HomePage() {
       if (width * height > MAX_PIXELS || Math.max(width, height) > MAX_SIDE) {
         URL.revokeObjectURL(url); showError(`${width} × ${height} is too large. Limit: 12 MP, 6000 px per side.`); return;
       }
-      gesture.current = null; lastClick.current = null; pendingBefore.current = null; spaceHeld.current = false; pixels.current = null;
+      gesture.current = null; lastClick.current = null; pendingBefore.current = null; spaceHeld.current = false; pixels.current = null; shownPixels.current = null;
       setImage({ url, element, name: file.name || 'pasted-image.png', width, height });
       lastExportName.current = null;
       setZones([]); setSelected([]); setPast([]); setFuture([]); setPreview(null); setGuides([]);
@@ -364,19 +389,21 @@ export function HomePage() {
     if (kind === 'blur') return { ...base, kind: 'blur' };
     if (kind === 'fill') return { ...base, fill: '#ffffff', auto: true };
     if (kind === 'lift') return { ...base, kind: 'lift', fill: '#ffffff', auto: true };
-    return { ...base, shape: kind === 'ellipse' ? 'ellipse' : 'rect', fill: shapeStyle.fill, stroke: shapeStyle.stroke, radius: kind === 'rect' ? shapeStyle.radius : 0 };
+    return { ...base, shape: kind === 'ellipse' ? 'ellipse' : 'rect', fill: shapeStyle.empty && shapeStyle.stroke ? null : shapeStyle.fill, stroke: shapeStyle.stroke, radius: kind === 'rect' ? shapeStyle.radius : 0 };
   }
   function addZone(kind: DrawTool, full = false) {
     if (!image || locked) return;
     if (full) {
       const existing = zones.find(z => z.full && z.kind === 'blur');
-      if (existing) { commit(zones.map(z => z.id === existing.id ? { ...z, x: 0, y: 0, w: image.width, h: image.height } : z)); setSelected([existing.id]); return; }
+      if (existing) { commit(zones.map(z => z.id === existing.id ? { ...z, x: 0, y: 0, w: image.width, h: image.height, shape: 'rect', radius: 0 } : z)); setSelected([existing.id]); return; }
     }
     if (zones.length >= MAX_ZONES) { showError(`Limit of ${MAX_ZONES} zones reached.`); return; }
-    const w = full ? image.width : Math.max(1, Math.round(image.width / 3)), h = full ? image.height : Math.max(1, Math.round(image.height / 3));
+    // New zones go in the middle of what is kept, so they can be seen.
+    const area = full || !cropRect ? { x: 0, y: 0, w: image.width, h: image.height } : cropRect;
+    const w = full ? area.w : Math.max(1, Math.round(area.w / 3)), h = full ? area.h : Math.max(1, Math.round(area.h / 3));
     const offset = (zones.filter(z => !z.full).length % 6) * Math.round(Math.min(w, h) * 0.08);
-    const x = full ? 0 : clamp(Math.round((image.width - w) / 2) + offset, 0, image.width - w);
-    const y = full ? 0 : clamp(Math.round((image.height - h) / 2) + offset, 0, image.height - h);
+    const x = full ? 0 : area.x + clamp(Math.round((area.w - w) / 2) + offset, 0, area.w - w);
+    const y = full ? 0 : area.y + clamp(Math.round((area.h - h) / 2) + offset, 0, area.h - h);
     const z = { ...makeZone(kind, { x, y, w, h }, zones), ...(full ? { full: true, name: 'Whole image' } : {}) };
     commit([...zones, z], undefined, [z.id]);
   }
@@ -419,27 +446,32 @@ export function HomePage() {
     const [z] = list.splice(from, 1); list.splice(to, 0, z);
     commit(list.reverse(), undefined, [id]);
   }
-  function updateBlur(value: number) {
+  /** Whether `s` looks different from what is there now. The blur radius on its own shows only with no blur selected. */
+  const differs = (s: { zones: Zone[]; intensity: number }) => !sameZones(s.zones, zones) || (!selectedBlurs.length && s.intensity !== intensity);
+  /** `live` previews without a history entry, like `setColor`. */
+  function updateBlur(value: number, live = false) {
     const v = clamp(Math.round(value), 1, 50);
-    if (selectedBlurs.length) setZones(zones.map(z => z.kind === 'blur' && selected.includes(z.id) ? { ...z, blur: v } : z));
-    setIntensity(v);
+    const next = zones.map(z => z.kind === 'blur' && selected.includes(z.id) ? { ...z, blur: v } : z);
+    if (!live && differs({ zones: next, intensity: v })) remember();
+    setZones(next); setIntensity(v);
   }
   /** Colour edits. `live` previews without a history entry; the next commit or flush records one. */
   function setColor(target: PickTarget, color: string, live = false) {
     const next = zones.map(z => !selected.includes(z.id) ? z
       : target === 'fill' ? (takesFill(z) ? { ...z, fill: color, auto: false } : z)
       : (z.kind === 'shape' ? { ...z, stroke: color } : z));
-    if (strokeTargets.length) setShapeStyle(s => ({ ...s, [target]: color }));
+    if (strokeTargets.length) setShapeStyle(s => ({ ...s, [target]: color, ...(target === 'fill' ? { empty: false } : {}) }));
     if (live) { pendingBefore.current ??= snapshot(); setZones(next); return; }
     commit(next, pendingBefore.current ?? snapshot()); pendingBefore.current = null;
   }
   function flushPending() {
-    if (pendingBefore.current) { remember(pendingBefore.current); pendingBefore.current = null; }
+    if (pendingBefore.current && differs(pendingBefore.current)) remember(pendingBefore.current);
+    pendingBefore.current = null;
   }
   function toggleFill(on: boolean) {
     const color = shapeStyle.fill ?? '#d9d9d9';
     editSelected(z => z.kind === 'shape' ? { ...z, fill: on ? color : null, auto: false } : null);
-    if (on) setShapeStyle(s => ({ ...s, fill: color }));
+    setShapeStyle(s => ({ ...s, fill: color, empty: !on }));
   }
   function toggleStroke(on: boolean) {
     const color = shapeStyle.stroke ?? '#1f1f1f';
@@ -457,7 +489,7 @@ export function HomePage() {
     editSelected(z => z.shape === 'rect' ? { ...z, radius: v } : null);
     setShapeStyle(s => ({ ...s, radius: v }));
   }
-  function setAutoFill() { editSelected(z => takesFill(z) ? { ...z, auto: true } : null); }
+  function setAutoFill() { editSelected(z => takesFill(z) && z.fill ? { ...z, auto: true } : null); }
   function setGeometry(field: 'x' | 'y' | 'w' | 'h', value: number) {
     if (!image || !active) return;
     const z = { ...active, full: false }, v = Math.round(value);
@@ -497,11 +529,12 @@ export function HomePage() {
   }
   function cropMove(g: Gesture, p: { x: number; y: number }, shift: boolean) {
     if (!image || !g.cropStart) return;
+    const show = (r: Rect) => { g.crop = r; setCropState(r); };
     const s = g.cropStart, dx = p.x - g.x, dy = p.y - g.y;
     const imageBounds = { minX: 0, maxX: image.width, minY: 0, maxY: image.height };
     if (g.type === 'crop-resize' && g.handle) {
       const r = resizeZone({ id: 'crop', ...s }, g.handle, dx, dy, image, zones, zoom, smartGuides);
-      setGuides(r.guides); setCropState(r.rect); return;
+      setGuides(r.guides); show(r.rect); return;
     }
     if (g.type === 'crop-move') {
       const minX = -s.x, maxX = image.width - s.x - s.w, minY = -s.y, maxY = image.height - s.y - s.h;
@@ -509,7 +542,7 @@ export function HomePage() {
       const rect = { ...s, x: s.x + (lock === 'y' ? 0 : clamp(dx, minX, maxX)), y: s.y + (lock === 'x' ? 0 : clamp(dy, minY, maxY)) };
       const r = smartGuides ? snapRect(rect, zones, [], zoom, 'move', { minX: s.x + minX, maxX: s.x + maxX, minY: s.y + minY, maxY: s.y + maxY }) : { rect, guides: [] };
       setGuides(lock ? r.guides.filter(gd => gd.axis === lock) : r.guides);
-      setCropState({ x: lock === 'y' ? s.x : r.rect.x, y: lock === 'x' ? s.y : r.rect.y, w: s.w, h: s.h }); return;
+      show({ x: lock === 'y' ? s.x : r.rect.x, y: lock === 'x' ? s.y : r.rect.y, w: s.w, h: s.h }); return;
     }
     const end = { x: clamp(p.x, 0, image.width), y: clamp(p.y, 0, image.height), w: 0, h: 0 };
     const r = smartGuides && !shift ? snapRect(end, zones, [], zoom, 'point', imageBounds) : { rect: end, guides: [] };
@@ -519,10 +552,11 @@ export function HomePage() {
       ex = g.x + Math.sign(ex - g.x || 1) * size; ey = g.y + Math.sign(ey - g.y || 1) * size;
     }
     setGuides(r.guides);
-    setCropState({ x: Math.min(g.x, ex), y: Math.min(g.y, ey), w: Math.abs(ex - g.x), h: Math.abs(ey - g.y) });
+    show({ x: Math.min(g.x, ex), y: Math.min(g.y, ey), w: Math.abs(ex - g.x), h: Math.abs(ey - g.y) });
   }
   function cropEnd(g: Gesture) {
-    const next = crop && crop.w * zoom >= 4 && crop.h * zoom >= 4 ? roundRect(crop) : null;
+    const last = g.crop ?? crop;
+    const next = last && last.w * zoom >= 4 && last.h * zoom >= 4 ? roundRect(last) : null;
     if (!next) { setCropState(g.before.crop); return; }
     setCrop(next);
     const stored = image && next.x <= 0 && next.y <= 0 && next.w >= image.width && next.h >= image.height ? null : next;
@@ -568,7 +602,7 @@ export function HomePage() {
       cropDown(base, p, resizeHandles.find(h => h.id === cropHandleName)?.id);
       if (!gesture.current) return;
     } else if (tool === 'eyedropper') {
-      const data = getPixels();
+      const data = getShownPixels();
       if (data && inFrame(p)) { setColor(pickTarget, pixelColor(data, p.x, p.y)); exitEyedropper(); }
       return;
     } else if (handle && active) {
@@ -601,7 +635,7 @@ export function HomePage() {
     if (!image) return;
     if (!g) {
       if (tool !== 'eyedropper' || previewMode) return;
-      const p = position(e), data = inFrame(p) ? getPixels() : null, rect = e.currentTarget.getBoundingClientRect();
+      const p = position(e), data = inFrame(p) ? getShownPixels() : null, rect = e.currentTarget.getBoundingClientRect();
       setHover(data ? { x: e.clientX - rect.left, y: e.clientY - rect.top, color: pixelColor(data, p.x, p.y) } : null);
       return;
     }
@@ -927,10 +961,11 @@ export function HomePage() {
               onKeyDownCapture={() => { sliderKeyed.current = true; }} onPointerMoveCapture={() => { sliderKeyed.current = false; }}
               onPointerDownCapture={e => { sliderKeyed.current = false; commitTyping(e); }}
               // A drag is recorded when it ends. A key press is a whole change, and the slider reports its end before the change itself.
-              onValueChange={([v]) => { if (sliderKeyed.current) remember(); else pendingBefore.current ??= snapshot(); updateBlur(v); }}
-              onValueCommit={() => flushPending()} />
+              onValueChange={([v]) => { const drag = !sliderKeyed.current; if (drag) pendingBefore.current ??= snapshot(); updateBlur(v, drag); }}
+              // The slider reports no commit when it ends where it started, so the end of the press is recorded too.
+              onValueCommit={flushPending} onLostPointerCapture={flushPending} />
             <NumberField aria-label="Blur radius in pixels" className="w-16 shrink-0" suffix="px" value={blurValue} disabled={!image || exporting}
-              onCommit={v => { remember(); updateBlur(v); }} />
+              onCommit={v => updateBlur(v)} />
           </div>
           {!selectedZones.length && <Button variant="outline" size="sm" className="mt-3 w-full" disabled={!image || locked} onClick={() => addZone('blur', true)}>Blur whole image</Button>}
         </Panel>}
@@ -941,7 +976,7 @@ export function HomePage() {
           {fillZone.fill && <div className="flex items-center gap-1.5">
             <ColorInput label="Fill colour" value={fillZone.fill} onLive={c => setColor('fill', c, true)} onCommit={c => setColor('fill', c)} onDone={flushPending} />
             {eyedropperButton('fill')}
-            <Button variant="ghost" size="sm" aria-pressed={fillTargets.every(z => z.auto)} tip="Match surrounding pixels" tipSide="bottom-end" onClick={setAutoFill}>Auto</Button>
+            <Button variant="ghost" size="sm" aria-pressed={fillTargets.every(z => z.auto || !z.fill)} tip="Match surrounding pixels" tipSide="bottom-end" onClick={setAutoFill}>Auto</Button>
           </div>}
         </Panel>}
 
