@@ -131,3 +131,33 @@ it.each(['b', 'f', 'm', 'r'])('adds a zone inside the crop with the plus button,
     expect(x + w).toBeLessThanOrEqual(390); expect(y + h).toBeLessThanOrEqual(290);
   }
 });
+
+describe('actions that change nothing (BLUR-20)', () => {
+  const undone = async () => {
+    const app = await openApp(blank());
+    await app.draw('f', [20, 20, 50, 50]);
+    await app.draw('f', [120, 20, 50, 50]);
+    await undo(app);
+    await app.click(app.zone('Fill 1'));
+    expect(canRedo(app)).toBe(true);
+    return app;
+  };
+  it.each<[string, (app: App) => Promise<unknown>]>([
+    ['Auto on a zone that uses it', app => app.click(app.button('Auto'))],
+    ['the shape it already has', app => app.click(app.get('aside [aria-label="Rectangle"]'))],
+    ['a corner radius below the limit', async app => { await app.type(app.byLabel('Corner radius'), '-5'); await app.key('Enter'); }],
+  ])('keep Redo and add no undo step: %s', async (_, action) => {
+    const app = await undone();
+    await action(app);
+    expect(canRedo(app)).toBe(true);
+    expect(await app.undoSteps()).toBe(1);
+  });
+  it('and a blur radius past the limit it is already at', async () => {
+    const app = await openApp(blank());
+    await app.draw('b', [20, 20, 50, 50]);
+    await app.type(app.byLabel('Blur radius in pixels'), '50'); await app.key('Enter');
+    await app.type(app.byLabel('Blur radius in pixels'), '99'); await app.key('Enter');
+    expect(radius(app)).toBe('50');
+    expect(await app.undoSteps()).toBe(2);
+  });
+});

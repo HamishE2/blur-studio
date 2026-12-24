@@ -67,6 +67,7 @@ const roundZone = (z: Zone): Zone => {
   const x = Math.round(z.x), y = Math.round(z.y);
   return { ...z, x, y, w: Math.max(1, Math.round(z.x + z.w) - x), h: Math.max(1, Math.round(z.y + z.h) - y), sx: Math.round(z.sx), sy: Math.round(z.sy) };
 };
+const sameZones = (a: Zone[], b: Zone[]) => a.length === b.length && a.every((z, i) => z === b[i] || (Object.keys({ ...z, ...b[i] }) as (keyof Zone)[]).every(k => z[k] === b[i][k]));
 const sameGeometry = (a: Zone[], b: Zone[]) => a.length === b.length && a.every((z, i) =>
   z.id === b[i].id && z.x === b[i].x && z.y === b[i].y && z.w === b[i].w && z.h === b[i].h && z.sx === b[i].sx && z.sy === b[i].sy);
 const nextName = (zones: Zone[], label: string) => {
@@ -208,7 +209,12 @@ export function HomePage() {
     const p = getPixels(); if (!p) return list;
     return list.map(z => takesFill(z) && z.auto ? { ...z, fill: autoColor(p, z) } : z);
   };
-  const apply = (next: Zone[], before: Snapshot, select?: string[]) => { remember(before); setZones(resample(next)); if (select) setSelected(select); };
+  const apply = (next: Zone[], before: Snapshot, select?: string[]) => {
+    const list = resample(next);
+    // An edit that changes nothing isn't a step, and leaves Redo alone.
+    if (!sameZones(before.zones, list)) remember(before);
+    setZones(list); if (select) setSelected(select);
+  };
   /** Records an edit, and selects `select` with it. Asks first when a moved area would show content that is hidden now. */
   const commit = (next: Zone[], before = snapshot(), select?: string[]) => {
     if (!image || !revealsHidden(before.zones, next, image)) { apply(next, before, select); return; }
@@ -417,10 +423,14 @@ export function HomePage() {
     const [z] = list.splice(from, 1); list.splice(to, 0, z);
     commit(list.reverse(), undefined, [id]);
   }
-  function updateBlur(value: number) {
+  /** Whether `s` looks different from what is there now. The blur radius on its own shows only with no blur selected. */
+  const differs = (s: { zones: Zone[]; intensity: number }) => !sameZones(s.zones, zones) || (!selectedBlurs.length && s.intensity !== intensity);
+  /** `live` previews without a history entry, like `setColor`. */
+  function updateBlur(value: number, live = false) {
     const v = clamp(Math.round(value), 1, 50);
-    if (selectedBlurs.length) setZones(zones.map(z => z.kind === 'blur' && selected.includes(z.id) ? { ...z, blur: v } : z));
-    setIntensity(v);
+    const next = zones.map(z => z.kind === 'blur' && selected.includes(z.id) ? { ...z, blur: v } : z);
+    if (!live && differs({ zones: next, intensity: v })) remember();
+    setZones(next); setIntensity(v);
   }
   /** Colour edits. `live` previews without a history entry; the next commit or flush records one. */
   function setColor(target: PickTarget, color: string, live = false) {
@@ -925,10 +935,10 @@ export function HomePage() {
           <div className="flex items-center gap-2.5">
             <Slider aria-label="Blur radius" value={[blurValue]} min={1} max={50} step={1} disabled={!image || exporting}
               onPointerDownCapture={commitTyping}
-              onValueChange={([v]) => { pendingBefore.current ??= snapshot(); updateBlur(v); }}
+              onValueChange={([v]) => { pendingBefore.current ??= snapshot(); updateBlur(v, true); }}
               onValueCommit={() => flushPending()} />
             <NumberField aria-label="Blur radius in pixels" className="w-16 shrink-0" suffix="px" value={blurValue} disabled={!image || exporting}
-              onCommit={v => { remember(); updateBlur(v); }} />
+              onCommit={v => updateBlur(v)} />
           </div>
           {!selectedZones.length && <Button variant="outline" size="sm" className="mt-3 w-full" disabled={!image || locked} onClick={() => addZone('blur', true)}>Blur whole image</Button>}
         </Panel>}
