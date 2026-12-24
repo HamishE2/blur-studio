@@ -32,6 +32,14 @@ function shapePath(ctx: CanvasRenderingContext2D, z: Zone, x: number, y: number,
   else ctx.rect(ix, iy, iw, ih);
 }
 
+/** A zone's box, and its source for moved areas, in whole pixels inside the image. */
+export function zoneBounds(zone: Zone, image: { width: number; height: number }) {
+  const x = Math.max(0, Math.round(zone.x)), y = Math.max(0, Math.round(zone.y));
+  const w = Math.min(Math.round(zone.w), image.width - x), h = Math.min(Math.round(zone.h), image.height - y);
+  const sx = Math.max(0, Math.min(Math.round(zone.sx), image.width - w)), sy = Math.max(0, Math.min(Math.round(zone.sy), image.height - h));
+  return { x, y, w, h, sx, sy };
+}
+
 /**
  * Draws the image and its zones onto `output`. Zones are composited in order, so each zone
  * sees the result of the ones below it. Blur zones extend their edge pixels before blurring
@@ -46,22 +54,16 @@ export function renderZones(output: HTMLCanvasElement, image: LocalImage, zones:
   try {
     ctx.clearRect(0, 0, image.width, image.height);
     ctx.drawImage(image.element, 0, 0);
-    const bounds = (zone: Zone) => {
-      const x = Math.max(0, Math.round(zone.x)), y = Math.max(0, Math.round(zone.y));
-      const w = Math.min(Math.round(zone.w), image.width - x), h = Math.min(Math.round(zone.h), image.height - y);
-      const sx = Math.max(0, Math.min(Math.round(zone.sx), image.width - w)), sy = Math.max(0, Math.min(Math.round(zone.sy), image.height - h));
-      return { x, y, w, h, sx, sy };
-    };
     // Moved areas leave their gaps in the background, before any zone is drawn, so one
     // moved area's gap never paints over another's moved content.
     for (const zone of zones) {
       if (zone.kind !== 'lift') continue;
-      const { w, h, sx, sy } = bounds(zone);
+      const { w, h, sx, sy } = zoneBounds(zone, image);
       if (w < 1 || h < 1) continue;
       ctx.fillStyle = zone.fill ?? '#ffffff'; shapePath(ctx, zone, sx, sy, w, h); ctx.fill();
     }
     for (const zone of zones) {
-      const { x, y, w, h, sx, sy } = bounds(zone);
+      const { x, y, w, h, sx, sy } = zoneBounds(zone, image);
       if (w < 1 || h < 1) continue;
 
       if (zone.kind === 'shape') {
@@ -82,7 +84,9 @@ export function renderZones(output: HTMLCanvasElement, image: LocalImage, zones:
         continue;
       }
 
-      const pad = Math.ceil(zone.blur * 2.5);
+      // The blur reaches about three radii, so the extended edges go a little past that. Any less
+      // and the zone's own edges could turn slightly see-through.
+      const pad = Math.ceil(zone.blur * 3) + 2;
       tile.width = blurred.width = w + pad * 2;
       tile.height = blurred.height = h + pad * 2;
       tc.drawImage(output, x, y, w, h, pad, pad, w, h);
@@ -98,6 +102,12 @@ export function renderZones(output: HTMLCanvasElement, image: LocalImage, zones:
       bc.drawImage(tile, 0, 0);
       bc.filter = 'none';
       ctx.save(); shapePath(ctx, zone, x, y, w, h); ctx.clip();
+      // Remove the sharp pixels first. Where the image is see-through the blurred copy is too,
+      // so anything left underneath would still be readable.
+      // Along a curved edge both steps cover each pixel in part, so they're added together: drawing the
+      // copy over what is left there would leave the edge see-through.
+      ctx.clearRect(x, y, w, h);
+      ctx.globalCompositeOperation = 'lighter';
       ctx.drawImage(blurred, pad, pad, w, h, x, y, w, h);
       ctx.restore();
     }
