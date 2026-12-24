@@ -775,6 +775,8 @@ export function HomePage() {
     onDrop={e => {
       e.preventDefault(); setDropActive(false);
       if (locked) return;
+      // Reordering the Zones list ends in a drop too, and that carries no files.
+      if (!e.dataTransfer.types.includes('Files')) return;
       const files = [...e.dataTransfer.files];
       if (files.length !== 1) { showError('Drop one image at a time.'); return; }
       pointerEnd(true); void openFile(files[0]);
