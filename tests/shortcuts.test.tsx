@@ -9,13 +9,15 @@ describe('shortcuts', () => {
   it('work after the blur slider is used', async () => {
     const app = await openApp(blank());
     await app.draw('b', [100, 100, 50, 50]);
+    await app.type(app.byLabel('Blur radius in pixels'), '30'); await app.key('Enter'); // not the default, which shows when the zone is gone
     await act(async () => app.get('[role="slider"]').focus());
     await app.key('ArrowRight');
     const radius = () => app.byLabel<HTMLInputElement>('Blur radius in pixels').value;
-    expect(radius()).toBe('13');
+    expect(radius()).toBe('31');
     expect(app.size()).toEqual([100, 100, 50, 50]); // the arrow moved the slider, not the zone
     expect(await app.key('z', { ctrlKey: true })).toBe(true);
-    expect(radius()).toBe('12');
+    expect(radius()).toBe('30');
+    expect(app.names()).toEqual(['Blur 1']);
     await app.key('Delete');
     expect(app.names()).toEqual([]);
     expect(await app.key('s', { ctrlKey: true })).toBe(true);
