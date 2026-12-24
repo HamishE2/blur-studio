@@ -9,6 +9,7 @@ import { ZoneCanvas, renderZones, type LocalImage, type ShapeType, type Zone } f
 import { cn } from '@/lib/utils';
 import { snapRect, type AlignmentGuide, type Rect } from '@/lib/alignment-guides';
 import { resizeHandles, resizeZone, overlapClick, type ResizeHandle, type OverlapClick } from '@/lib/zone-geometry';
+import { revealsHidden } from '@/lib/hidden-content';
 import { edgeColor, normalizeHex, pixelColor, readPixels, type Pixels } from '@/lib/sample';
 
 type DrawTool = 'blur' | 'fill' | 'rect' | 'ellipse' | 'lift';
@@ -116,6 +117,10 @@ export function HomePage() {
   /** Zones-list drag: the zone being dragged and the gap it would drop into. */
   const [listDrag, setListDrag] = useState<{ id: string; gap: number | null } | null>(null);
   const [crop, setCropState] = useState<Rect | null>(null);
+  /** An edit that would make a moved area show hidden content, waiting for a yes. */
+  const [reveal, setReveal] = useState<{ next: Zone[]; before: Snapshot; select?: string[] } | null>(null);
+  /** Zones to draw instead of the current ones while a drag would show hidden content. */
+  const [held, setHeld] = useState<Zone[] | null>(null);
 
   const spaceHeld = useRef(false);
   /** An arrow key is being held, and whether that hold has its undo step yet. */
@@ -196,7 +201,14 @@ export function HomePage() {
     const p = getPixels(); if (!p) return list;
     return list.map(z => takesFill(z) && z.auto ? { ...z, fill: autoColor(p, z) } : z);
   };
-  const commit = (next: Zone[], before = snapshot()) => { remember(before); setZones(resample(next)); };
+  const apply = (next: Zone[], before: Snapshot, select?: string[]) => { remember(before); setZones(resample(next)); if (select) setSelected(select); };
+  /** Records an edit, and selects `select` with it. Asks first when a moved area would show content that is hidden now. */
+  const commit = (next: Zone[], before = snapshot(), select?: string[]) => {
+    if (!image || !revealsHidden(before.zones, next, image)) { apply(next, before, select); return; }
+    setZones(before.zones); setReveal({ next, before, select });
+  };
+  /** Shows a drag in progress. The picture itself waits while the drag would show hidden content. */
+  const showDrag = (g: Gesture) => { setZones(g.latest); setHeld(image && revealsHidden(g.before.zones, g.latest, image) ? g.before.zones : null); };
   const editSelected = (fn: (z: Zone) => Zone | null) => commit(zones.map(z => selected.includes(z.id) ? fn(z) ?? z : z));
 
   const setTool = (next: Tool, target?: PickTarget) => {
@@ -270,7 +282,7 @@ export function HomePage() {
       setImage({ url, element, name: file.name || 'pasted-image.png', width, height });
       lastExportName.current = null;
       setZones([]); setSelected([]); setPast([]); setFuture([]); setPreview(null); setGuides([]);
-      setSpacePan(false); setDragging(null); setHover(null); setProcessingError(''); setError(null); setPreviewMode(false); setCropState(null);
+      setSpacePan(false); setDragging(null); setHover(null); setProcessingError(''); setError(null); setPreviewMode(false); setCropState(null); setReveal(null); setHeld(null);
       if (tool === 'eyedropper' || tool === 'pan' || tool === 'crop') setToolState('blur');
       const v = viewportRef.current; autoFit.current = true;
       if (v) setView(fitView({ x: 0, y: 0, w: width, h: height }, v));
@@ -288,7 +300,7 @@ export function HomePage() {
     const canvas = outputRef.current; if (!image || !canvas) throw new Error('no image');
     // Render synchronously so the file always matches the current zones, even if the
     // preview's pending frame hasn't drawn yet.
-    const failure = renderZones(canvas, image, zones);
+    const failure = renderZones(canvas, image, held ?? zones);
     if (failure) throw new Error(failure);
     let out = canvas;
     if (crop) {
@@ -355,7 +367,7 @@ export function HomePage() {
     const x = full ? 0 : clamp(Math.round((image.width - w) / 2) + offset, 0, image.width - w);
     const y = full ? 0 : clamp(Math.round((image.height - h) / 2) + offset, 0, image.height - h);
     const z = { ...makeZone(kind, { x, y, w, h }, zones), ...(full ? { full: true, name: 'Whole image' } : {}) };
-    commit([...zones, z]); setSelected([z.id]);
+    commit([...zones, z], undefined, [z.id]);
   }
   function deleteZones(ids = selected) {
     if (!ids.length) return;
@@ -371,7 +383,7 @@ export function HomePage() {
       const copy = { ...z, id: uid(), full: false, name: nextName(all, label), x: clamp(z.x + 16, 0, image.width - z.w), y: clamp(z.y + 16, 0, image.height - z.h) };
       all = [...all, copy]; return copy;
     });
-    commit(all); setSelected(copies.map(c => c.id));
+    commit(all, undefined, copies.map(c => c.id));
   }
   /** Changes stacking order. Zones later in the array draw on top. Selected zones keep their relative order. */
   function arrange(dir: 'forward' | 'backward' | 'front' | 'back') {
@@ -394,7 +406,7 @@ export function HomePage() {
     const to = from < gap ? gap - 1 : gap;
     if (to === from) return;
     const [z] = list.splice(from, 1); list.splice(to, 0, z);
-    commit(list.reverse()); setSelected([id]);
+    commit(list.reverse(), undefined, [id]);
   }
   function updateBlur(value: number) {
     const v = clamp(Math.round(value), 1, 50);
@@ -526,7 +538,7 @@ export function HomePage() {
     if (field instanceof HTMLInputElement && !e.currentTarget.contains(field)) flushSync(() => field.blur());
   }
   function pointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!image || locked || gesture.current || !e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
+    if (!image || locked || reveal || gesture.current || !e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
     e.currentTarget.focus({ preventScroll: true }); e.preventDefault(); setGuides([]); flushPending();
     const p = position(e), before = snapshot();
     const base = { ...p, before, view, client: { x: e.clientX, y: e.clientY }, latest: before.zones, preview: null };
@@ -608,7 +620,7 @@ export function HomePage() {
       const snapped = resizeZone(original, g.handle, dx, dy, image, g.before.zones, zoom, smartGuides);
       setGuides(snapped.guides);
       g.latest = g.before.zones.map(z => z.id === original.id ? keepLiftOffset(original, { ...z, ...snapped.rect, full: false }, image) : z);
-      setZones(g.latest); return;
+      showDrag(g); return;
     }
     const moving = g.before.zones.filter(z => g.before.selected.includes(z.id));
     const anchor = g.original; if (!anchor || !moving.length) return;
@@ -620,12 +632,12 @@ export function HomePage() {
     const bx = lock === 'y' ? 0 : snapped.rect.x - anchor.x, by = lock === 'x' ? 0 : snapped.rect.y - anchor.y;
     setGuides(lock ? snapped.guides.filter(gd => gd.axis === lock) : snapped.guides);
     g.latest = g.before.zones.map(z => g.before.selected.includes(z.id) ? { ...z, x: z.x + bx, y: z.y + by, full: false } : z);
-    setZones(g.latest);
+    showDrag(g);
     if (Math.hypot(e.clientX - g.client.x, e.clientY - g.client.y) >= 5) lastClick.current = null;
   }
 
   function pointerEnd(cancel = false) {
-    setGuides([]); setDragging(null);
+    setGuides([]); setDragging(null); setHeld(null);
     const g = gesture.current; if (!g) return;
     gesture.current = null; setPreview(null);
     if (cancel) {
@@ -639,7 +651,7 @@ export function HomePage() {
       const pv = g.preview;
       if (!pv || pv.w * zoom < 3 || pv.h * zoom < 3) return;
       const z = roundZone({ ...pv, id: uid(), name: nextName(g.before.zones, TOOL_NAME[g.tool]) });
-      commit([...g.before.zones, z], g.before); setSelected([z.id]);
+      commit([...g.before.zones, z], g.before, [z.id]);
     } else if (g.type === 'move' || g.type === 'resize') {
       const next = g.latest.map(roundZone);
       if (sameGeometry(next, g.before.zones)) setZones(g.before.zones); else commit(next, g.before);
@@ -648,7 +660,7 @@ export function HomePage() {
 
   // Keyboard
   function onKey(e: KeyboardEvent) {
-    if (shortcutsOpen || exportName !== null || e.defaultPrevented) return;
+    if (shortcutsOpen || exportName !== null || reveal || e.defaultPrevented) return;
     const t = e.target instanceof HTMLElement ? e.target : null;
     // The blur slider needs no exception: it marks the keys it uses as handled, so they stop above.
     if (t?.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -841,7 +853,7 @@ export function HomePage() {
           {image ? <div className={cn('checker absolute', !stageClip && 'outline outline-black/10')}
             style={{ left: view.x, top: view.y, width: image.width * zoom, height: image.height * zoom, clipPath: stageClip }}>
             <div className="absolute top-0 left-0 origin-top-left" style={{ width: image.width, height: image.height, transform: `scale(${zoom})`, '--z': 1 / zoom } as CSSProperties}>
-              <ZoneCanvas image={image} zones={zones} outputRef={outputRef} onError={reportProcessingError} pixelated={zoom >= 2} />
+              <ZoneCanvas image={image} zones={held ?? zones} outputRef={outputRef} onError={reportProcessingError} pixelated={zoom >= 2} />
               {!previewMode && !cropping && <div className="absolute inset-0" aria-hidden="true">
                 {selectedZones.filter(z => z.kind === 'lift' && (z.sx !== z.x || z.sy !== z.y)).map(z =>
                   <div key={`src-${z.id}`} className="zone-source pointer-events-none absolute" style={{ left: z.sx, top: z.sy, width: z.w, height: z.h, ...shapeCss(z) }} />)}
@@ -1024,6 +1036,17 @@ export function HomePage() {
             <Button type="submit">Export</Button>
           </div>
         </form>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog open={reveal !== null} onOpenChange={open => { if (!open) setReveal(null); }}>
+      <DialogContent aria-describedby="reveal-text" className="max-w-sm p-5">
+        <DialogTitle className="mb-4 text-sm font-semibold">Show hidden content?</DialogTitle>
+        <p id="reveal-text">Moved areas always use the original image. This one includes something you’ve hidden, so it will be visible again here and in the export.</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setReveal(null)}>Cancel</Button>
+          <Button onClick={() => { if (reveal) apply(reveal.next, reveal.before, reveal.select); setReveal(null); }}>Show it</Button>
+        </div>
       </DialogContent>
     </Dialog>
 
