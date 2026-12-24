@@ -7,7 +7,7 @@ Open `Blur Studio.html` in a current Chrome or Edge. Everything (scripts, styles
 
 - **Blur (B)** draws a blur zone.
 - **Fill (F)** draws a solid zone that takes the colour of the surrounding pixels, so UI elements can be removed from screenshots without leaving a mark. The colour keeps following the surroundings as the zone is moved or resized until it's set by hand with the eyedropper (I), the swatch or the hex field. **Auto** turns matching back on.
-- **Move area (M)** selects part of the image; drag it to move it. The gap it leaves is filled with the surrounding colour (same Auto/eyedropper controls as Fill). Moved areas always take their content from the original image, and their gaps sit underneath every zone, so moved areas can overlap each other freely. If changing a moved area would bring back something hidden by a blur, a fill, an outline 8 px or wider, or another moved area, or something that was cropped out, the editor asks before showing it.
+- **Move area (M)** selects part of the image; drag it to move it. The gap it leaves is filled with the surrounding colour (same Auto/eyedropper controls as Fill). Moved areas always take their content from the original image, and their gaps sit underneath every zone, so moved areas can overlap each other freely. If changing a moved area would bring back something hidden by a blur, a fill, an outline that covers it, or another moved area, or something that was cropped out, the editor asks before showing it.
 - **Rectangle (R)** and **Ellipse (O)** draw shapes with a fill, an outline and corner radius. Hold Shift for a square or circle.
 - **Crop (C)** draws the export area; drag inside to move it or use the handles to resize. Enter, Esc or **Done** finishes. The crop is non-destructive and can be changed or reset at any time.
 - Zones are layers: the Zones list shows the top one first. Drag rows to reorder, or use the arrange buttons above the list: Bring forward (Ctrl ]), Send backward (Ctrl [), and add Shift for front/back.
@@ -36,7 +36,7 @@ The tests in `tests` use Vitest and jsdom, with a Skia canvas (`@napi-rs/canvas`
 - `src/pages/home.tsx`: editor
 - `src/components/zone-canvas.tsx`: rendering and export
 - `src/lib/sample.ts`: colour sampling for fills
-- `src/lib/hidden-content.ts`: whether a moved area would show something hidden
+- `src/lib/hidden-content.ts`, `src/lib/outline-cover.ts`: whether a moved area would bring back something hidden or cropped out
 - `src/lib/alignment-guides.ts`, `src/lib/zone-geometry.ts`: snapping, resize handles, overlap selection
 - `src/index.css`: theme
 

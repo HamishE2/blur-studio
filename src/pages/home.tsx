@@ -208,7 +208,7 @@ export function HomePage() {
     if (!image || ![...before.zones, ...next].some(z => z.kind === 'lift')) return null;
     const data = getPixels();
     if (data && pixels.current) pixels.current.seeThrough ??= hasTransparency(data);
-    return bringsBack(before.zones, next, image, pixels.current?.seeThrough ? data : null, before.crop);
+    return bringsBack(before.zones, next, image, data, !!pixels.current?.seeThrough, before.crop);
   };
   const apply = (next: Zone[], before: Snapshot, select?: string[]) => { remember(before); setZones(resample(next)); if (select) setSelected(select); };
   /** Records an edit, and selects `select` with it. Asks first, and returns false, when a moved area would bring back content that is hidden or cropped out now. */

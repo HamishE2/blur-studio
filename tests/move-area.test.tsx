@@ -212,6 +212,18 @@ describe('the warning', () => {
   });
 });
 
+/** Dark strokes with soft edges on white, like a word of `height` px letters starting at (x, y). */
+const writing = (x: number, y: number, height: number, letters: number) => picture(400, 300, '#ffffff', Array.from({ length: letters }, (_, i): [string, ...Box][] => [
+  ['#b0b0b0', x + i * 6, y, 3, height], ['#202020', x + i * 6 + 1, y, 1, height],
+]).flat());
+/** How many pixels of the export are darker than any background here. */
+const dark = async (app: App) => {
+  const { data } = await app.exported();
+  let n = 0;
+  for (let i = 0; i < data.length; i += 4) if (data[i] < 80 && data[i + 1] < 80) n += 1;
+  return n;
+};
+
 describe('the warning for content hidden in other ways', () => {
   /** Moves the hidden thing down and covers it there, leaving the moved area selected. */
   const movedAndCovered = async () => {
@@ -266,21 +278,53 @@ describe('the warning for content hidden in other ways', () => {
     await app.draw('r', box);
     await app.click(app.byLabel('Add outline'));
     await app.click(app.byLabel('Remove fill'));
+    await app.type(app.byLabel('Outline colour hex'), '00cc88'); await app.key('Enter');
     await app.type(app.byLabel('Outline width'), width); await app.key('Enter');
   };
-  it('comes for an outline wide enough to hide something', async () => {
+  it('comes for a wide outline that covers something', async () => {
     const app = await open();
     await outlined(app, COVER, '40');
     expect(await leaked(app)).toBe(0);
     await app.draw('m', [80, 80, 80, 60]);
     expect(app.warning()).not.toBeNull();
   });
-  it('knows where a wide outline is open in the middle', async () => {
-    const app = await open();
-    await outlined(app, [70, 70, 100, 80], '20'); // around it, 10 px clear of it
-    await app.draw('m', [95, 95, 50, 30]);
+  it.each([3, 5, 7])('comes for a %s px outline that covers small text', async width => {
+    const app = await openApp(writing(100, 100, width, 3));
+    await app.key('G', { shiftKey: true });
+    await outlined(app, [90, 100, 120, 60], String(width));
+    expect(await dark(app)).toBe(0);
+    await app.draw('m', [80, 90, 80, 30]);
+    expect(app.warning()).not.toBeNull();
+    await answer(app, 'Cancel');
+    expect(await dark(app)).toBe(0);
+  });
+  it.each(['2', '5', '12', '20'])('stays away for a %s px frame round text that is in view', async width => {
+    const app = await openApp(writing(100, 100, 9, 5));
+    await app.key('G', { shiftKey: true });
+    await outlined(app, [70, 70, 160, 70], width);
+    await app.draw('m', [60, 60, 180, 90]);
     expect(app.warning()).toBeNull();
-    await app.draw('m', [60, 90, 20, 30]);
+  });
+  it('stays away for a frame across something that goes on next to it', async () => {
+    // A frame over the edge of a panel, a rule and tall letters.
+    const source = picture(400, 300, '#ffffff', [['#dde6f0', 150, 0, 250, 300], ['#888888', 130, 104, 270, 1], ['#000000', 110, 85, 3, 40], ['#000000', 120, 85, 3, 40]]);
+    const app = await openApp(source);
+    await app.key('G', { shiftKey: true });
+    await outlined(app, [60, 100, 200, 80], '8');
+    await app.draw('m', [50, 80, 220, 110]);
+    expect(app.warning()).toBeNull();
+  });
+  it('stays away when a frame and its covered text move together', async () => {
+    const app = await openApp(writing(100, 100, 5, 3));
+    await app.key('G', { shiftKey: true });
+    await app.draw('m', [80, 90, 140, 80]);
+    await outlined(app, [90, 100, 120, 60], '5');
+    await app.key('a', { ctrlKey: true });
+    await app.key('ArrowDown', { shiftKey: true });
+    expect(app.warning()).toBeNull();
+    // Taken out from under it, it does come.
+    await app.click(app.zone('Moved area 1'));
+    await app.key('ArrowDown', { shiftKey: true });
     expect(app.warning()).not.toBeNull();
   });
   it('comes under a light blur, which hides nothing', async () => {
