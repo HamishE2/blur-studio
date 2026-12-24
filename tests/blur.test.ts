@@ -47,3 +47,13 @@ it('keeps an opaque image opaque at every blur size', () => {
     expect(lowest, `blur ${blur}`).toBe(255);
   }
 });
+
+it.each<[string, Partial<Zone>]>([['ellipse', { shape: 'ellipse' }], ['rounded rectangle', { radius: 20 }]])('keeps an opaque image opaque along the edge of a blurred %s, stacked too', (_, shape) => {
+  const source = picture(200, 200, '#ffffff');
+  for (const count of [1, 2, 4]) {
+    const at = render(source, Array.from({ length: count }, () => blurZone([20, 20, 160, 120], { blur: 12, ...shape })));
+    let changed = 0;
+    for (let y = 0; y < 200; y++) for (let x = 0; x < 200; x++) if (at(x, y).some(v => v < 254)) changed += 1;
+    expect(changed, `${count} blurs`).toBe(0);
+  }
+});
