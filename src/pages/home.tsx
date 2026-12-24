@@ -366,7 +366,7 @@ export function HomePage() {
     if (!image || locked) return;
     if (full) {
       const existing = zones.find(z => z.full && z.kind === 'blur');
-      if (existing) { commit(zones.map(z => z.id === existing.id ? { ...z, x: 0, y: 0, w: image.width, h: image.height } : z)); setSelected([existing.id]); return; }
+      if (existing) { commit(zones.map(z => z.id === existing.id ? { ...z, x: 0, y: 0, w: image.width, h: image.height, shape: 'rect', radius: 0 } : z)); setSelected([existing.id]); return; }
     }
     if (zones.length >= MAX_ZONES) { showError(`Limit of ${MAX_ZONES} zones reached.`); return; }
     const w = full ? image.width : Math.max(1, Math.round(image.width / 3)), h = full ? image.height : Math.max(1, Math.round(image.height / 3));

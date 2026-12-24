@@ -90,3 +90,15 @@ describe('making a moved area wider or taller (BLUR-14)', () => {
     expect(await app.shown(249, 120)).toEqual(at(49));
   });
 });
+
+it('blurs the whole image again after that zone was reshaped (BLUR-15)', async () => {
+  const app = await openApp(picture(400, 300, '#ffffff', [['#000000', 0, 0, 6, 6]]));
+  await app.key('v');
+  await app.click(app.button('Blur whole image'));
+  await app.click(app.get('aside [aria-label="Ellipse"]'));
+  expect(await app.shown(3, 3)).toEqual([0, 0, 0, 255]);
+  await app.key('Escape');
+  await app.click(app.button('Blur whole image'));
+  expect((await app.shown(3, 3))[0]).toBeGreaterThan(20);
+  expect(app.names()).toEqual(['Whole image']);
+});
